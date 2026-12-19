@@ -1,0 +1,36 @@
+{
+  "name": "@moblice/gan-shi-fen-li",
+  "version": "1.5.0",
+  "description": "聊天归聊天，干活归干活。模型把耗时任务交给后台独立子会话，满员自动排队，可查/暂停/继续/停止；默认仅主人可用。",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "author": "Moblice",
+  "main": "lib/index.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Moblice/aurabot-wet-dry.git"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check src/index.js && node --check src/core.js && node --test test/*.test.mjs"
+  },
+  "aurabot": {
+    "displayName": "干湿分离",
+    "category": "tool",
+    "capabilities": [
+      "network",
+      "filesystem",
+      "process",
+      "plugin-config",
+      "plugin-internals"
+    ],
+    "minPluginVersion": "2.0.0-beta.48",
+    "api": 3,
+    "platforms": [
+      "*"
+    ],
+    "requires": []
+  }
+}

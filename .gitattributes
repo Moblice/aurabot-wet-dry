@@ -1,0 +1,23 @@
+# 换行：仓库里统一存 LF，检出时由 core.autocrlf 决定
+* text=auto
+
+# 二进制文件别做文本转换
+*.png -text
+*.jpg -text
+*.ico -text
+*.gif -text
+*.webp -text
+*.woff2 -text
+
+# GitHub 语言统计：只计入插件源码，沿用 Linguist 对源码语言的识别。
+* -linguist-detectable
+/modules/*/src/** !linguist-detectable
+/modules/*/client/** !linguist-detectable
+/modules/*/host-react.js !linguist-detectable
+/examples/*/src/** !linguist-detectable
+/examples/*/client/** !linguist-detectable
+
+# 测试移入源码目录后也要排除。
+**/test/** -linguist-detectable
+**/tests/** -linguist-detectable
+**/__tests__/** -linguist-detectable

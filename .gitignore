@@ -1,0 +1,10 @@
+node_modules/
+package-lock.json
+lib/
+dist/
+*.tsbuildinfo
+.build/
+.aurabot/*
+!.aurabot/versions.json
+
+/vendor/aurabot-plugin-api-*.tgz
