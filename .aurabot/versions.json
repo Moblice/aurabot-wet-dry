@@ -1,1 +1,10 @@
-{}
+{
+  "@moblice/gan-shi-fen-li": {
+    "version": "1.5.0",
+    "artifact": {
+      "url": "https://github.com/Moblice/aurabot-wet-dry/releases/download/moblice-gan-shi-fen-li-v1.5.0/moblice-gan-shi-fen-li-v1.5.0.zip",
+      "sha256": "5cd014b2790b153be1d9439d4b078218e7820a5b8dabab3476543278e50d5b1a",
+      "size": 39558
+    }
+  }
+}
