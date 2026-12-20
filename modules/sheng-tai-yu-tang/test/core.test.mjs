@@ -22,6 +22,7 @@ import {
   taskBoard,
   taskName,
   taskReferenceMatches,
+  taskSessionTitle,
   taskSummary,
   taskUserLabel,
   taskWorkerLabel,
@@ -400,6 +401,11 @@ test('start reply tells the main chat which fish fry took the job', () => {
 test('worker labels distinguish fish fry, shrimp and platform users', () => {
   assert.equal(taskWorkerLabel({ worker: 4, workerKind: 'fish' }), '#4鱼苗')
   assert.equal(taskWorkerPhrase({ worker: 4, workerKind: 'fish' }), '鱼塘4号鱼苗')
+  assert.equal(
+    taskSessionTitle({ worker: 4, workerKind: 'fish', instruction: '不要出现在窗口名里' }),
+    '#4鱼苗',
+  )
+  assert.equal(taskSessionTitle({ workerKind: 'shrimp', instruction: '临时任务' }), '小虾米')
   assert.equal(taskWorkerLabel({ workerKind: 'shrimp' }), '小虾米')
   assert.equal(taskWorkerPhrase({ workerKind: 'shrimp' }), '小虾米')
   assert.equal(taskWorkerLabel({}), '')

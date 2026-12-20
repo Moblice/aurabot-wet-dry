@@ -1,7 +1,7 @@
 {
-  "name": "@moblice/gan-shi-fen-li",
-  "version": "1.6.0",
-  "description": "聊天归聊天，干活归干活。后台按鱼脑容量养鱼苗窗口，模型把耗时任务派给空闲鱼苗，满塘时排队或询问加鱼苗/小虾米；默认仅主人可用，平台不限 QQ。",
+  "name": "@moblice/sheng-tai-yu-tang",
+  "version": "1.0.0",
+  "description": "生态鱼塘：聊天归聊天，干活归干活。后台按鱼脑容量养鱼苗窗口，模型把耗时任务派给空闲鱼苗，满塘时排队或询问加鱼苗/小虾米；默认仅主人可用，平台不限 QQ。",
   "type": "module",
   "private": true,
   "license": "MIT",
@@ -17,7 +17,7 @@
     "check": "node --check src/index.js && node --check src/core.js && node --test test/*.test.mjs"
   },
   "aurabot": {
-    "displayName": "干湿分离",
+    "displayName": "生态鱼塘",
     "category": "tool",
     "capabilities": [
       "network",

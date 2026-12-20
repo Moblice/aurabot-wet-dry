@@ -15,6 +15,7 @@ import {
   describeTarget,
   directResultText,
   filterOverlapKeys,
+  fishLabel,
   formatStatus,
   isActiveTask,
   isOpenTask,
@@ -31,15 +32,16 @@ import {
   summarizeBrief,
   taskBoard,
   taskName,
+  taskSessionTitle,
   taskUserLabel,
   taskWorkerLabel,
   taskWorkerPhrase,
   workerPrompt,
 } from './core.js'
 
-export const name = '干湿分离'
-export const version = '1.6.0'
-export const description = '聊天归聊天，干活归干活，工作也得配合摸鱼。'
+export const name = '生态鱼塘'
+export const version = '1.0.0'
+export const description = '生态鱼塘：聊天归聊天，干活归干活，工作也得配合摸鱼。'
 export const toolNames = ['dry_task']
 export const toolSummary =
   '把耗时任务交给固定鱼塘里的后台鱼苗执行，完成后回传结果；鱼塘满会排队或询问加鱼苗/小虾米，可查任务、暂停、继续、停止或换任务。'
@@ -100,12 +102,12 @@ export const usage = `聊天归聊天，干活归干活。
 - **控制**：主聊天每轮能看到本会话的任务清单。像平时一样说“停掉 1 号鱼苗”“暂停蓝鲸那个”“继续 1 号鱼苗”“全停”即可；不需要固定指令，也不一定要说全名。
 - **平台身份写法**：筛选名单可写平台用户 ID 或群/会话 ID；\`user:abc123\` 表示按发送者 ID，\`group:123456\` 或 \`群:123456\` 表示按当前群/会话 ID。旧写法 \`qq:123456\` 继续兼容，但现在按发送者 ID 通用匹配。
 - 也保留了指令作为备用：
-  - \`/dry <任务>\` 或 \`/干湿 <任务>\`：立即派活
-  - \`/dry-status\` 或 \`/干湿状态\`：查看本会话的任务
-  - \`/dry-stop [鱼苗或名字]\` 或 \`/干湿停止 [鱼苗或名字]\`：停止任务；不带参数停止本会话全部
-  - \`/dry-pause [鱼苗或名字]\` 或 \`/干湿暂停 [鱼苗或名字]\`：暂停；不带参数暂停全部
-  - \`/dry-resume [鱼苗或名字]\` 或 \`/干湿继续 [鱼苗或名字]\`：继续一个暂停的任务
-  - \`/dry-check\` 或 \`/干湿自检\`：检查宿主服务、鱼塘占用和当前配置
+  - \`/dry <任务>\` 或 \`/鱼塘 <任务>\`：立即派活
+  - \`/dry-status\` 或 \`/鱼塘状态\`：查看本会话的任务
+  - \`/dry-stop [鱼苗或名字]\` 或 \`/鱼塘停止 [鱼苗或名字]\`：停止任务；不带参数停止本会话全部
+  - \`/dry-pause [鱼苗或名字]\` 或 \`/鱼塘暂停 [鱼苗或名字]\`：暂停；不带参数暂停全部
+  - \`/dry-resume [鱼苗或名字]\` 或 \`/鱼塘继续 [鱼苗或名字]\`：继续一个暂停的任务
+  - \`/dry-check\` 或 \`/鱼塘自检\`：检查宿主服务、鱼塘占用和当前配置
 
 注意：任务子会话使用配置的 DSH agent preset，通常拥有本机文件、命令和联网工具。默认只有主人能使用；若关闭“仅主人可用”，请在白名单/黑名单里谨慎放行，并只在可信的聊天环境使用。这个插件使用 DSH 原生会话接口（会声明 plugin-internals 能力）。`
 
@@ -197,17 +199,19 @@ const filterSchema = Schema.intersect([
 
 export const config = filterSchema
 
-const WORKSPACE_TITLE = '干湿分离 · 后台活'
-const BACKGROUND_RULE = `## 干湿分离 · 后台任务
+const WORKSPACE_TITLE = '鱼塘'
+const LEGACY_POND_TITLE = /^(?:干湿分离\s*·|#\d+鱼苗\s*·|小虾米\s*·)/u
+const POND_WINDOW_TITLE = /^(?:#\d+鱼苗|小虾米)$/u
+const BACKGROUND_RULE = `## 生态鱼塘 · 后台任务
 - 聊天归聊天，干活归干活。当前工具列表里有 \`aura-tool-dry_task\` 时，凡是需要把耗时、多步、会耽误当前聊天的工作交给后台，一律调用 \`aura-tool-dry_task\` 的 \`start\`；不要调用 \`aura-tool-task\`、其它委派/子智能体工具，也不要自己另开会话或等待任务完成。后台按「鱼脑容量」固定养着一塘鱼苗（#1鱼苗、#2鱼苗……），不会无限新开子会话窗口。
 - 调用 \`start\` 或 \`replace\` 时一并传 \`brief\`：用 1～2 句人话写给用户看，只讲要做什么和关键对象/文件，不要贴完整任务书、验收标准或内部命令。\`start\` 成功后，**必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给了鱼塘几号鱼苗、要做什么，通常 1～2 句，不能只回“已接单”“好的”**；不要提内部任务流水号，不要把工具返回的任务书、JSON 或内部截断字样原样发给用户。然后继续当前聊天，不要等待或轮询。
 - 鱼塘满了时，\`start\` 会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，要自然告诉用户鱼塘满了、这条先排在几号鱼苗后面、等它空出来会自动接上；如果用户想马上开始，可以问要不要加一条鱼苗。若当前聊天在鱼塘里没有鱼苗、鱼塘都被别的主聊天占用，必须停下来问用户：等鱼苗空出来、加一条鱼苗（调大鱼脑容量），还是临时丢给小虾米。不要擅自选择，也不要只回“好的/排队了”，不要假装已经开始。
 - 只有用户明确同意后，才用 \`add_fish\` 加一条鱼苗，或用 \`shrimp\` 把一条排队任务交给临时小虾米。\`add_fish\` 和 \`shrimp\` 只有主人能用；小虾米每次使用都要重新征得用户同意，同一时间只有一个小虾米。加完鱼苗后不要再次调用 \`start\` 重复派同一条任务。
-- 主聊天会看到「干湿分离 · 本会话后台任务」清单，里面有鱼苗名或排队状态、状态（执行中/排队中/已暂停）、任务名和发起人（平台 + 用户，不一定是 QQ）。用户用鱼苗名、编号或模糊名字说「停 / 别做了 / 暂停 / 继续」时，按清单判断是哪一条，直接调用 \`aura-tool-dry_task\` 的 \`cancel / pause / resume\`；\`ref\` 传鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词即可，不要要求用户说固定指令或全名，也不要说不知道有哪些后台任务。排队中的任务也可以用 \`cancel\` 取消，不能 \`pause\`。
+- 主聊天会看到「生态鱼塘 · 本会话后台任务」清单，里面有鱼苗名或排队状态、状态（执行中/排队中/已暂停）、任务名和发起人（平台 + 用户，不一定是 QQ）。用户用鱼苗名、编号或模糊名字说「停 / 别做了 / 暂停 / 继续」时，按清单判断是哪一条，直接调用 \`aura-tool-dry_task\` 的 \`cancel / pause / resume\`；\`ref\` 传鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词即可，不要要求用户说固定指令或全名，也不要说不知道有哪些后台任务。排队中的任务也可以用 \`cancel\` 取消，不能 \`pause\`。
 - 用户只是**追加/并行**请求（例如“再来一首光年之外”，旧任务还要继续）时，用 \`start\`：有空鱼苗就新开，没有就排队，不要取消旧任务。
 - 用户**改口替换**（例如“算了，还是唱光年之外吧”“别弄这个了，换那个”）时，用 \`replace\`（旧的 ref、新的 task 和新的 brief 一起传），它会在一次操作里停掉旧任务并开始/排队新任务；不要在旧任务仍然跑着时只 \`start\` 新任务。无法确定要替换哪一个旧任务时先问清楚；只有用户明确说旧的全都不要了才传 \`all=true\`。
 - 用户取消时，把正在跑和排队中的相关任务一起处理。比如“算了，后面不再唱了”“都别做了”，要取消对应的运行中和排队任务；只有用户明确说全停/都停时才传 \`all=true\`。用户说“继续”时恢复对应暂停任务，不要开始新任务。
-- 收到「干湿分离 · 后台任务结果」时，把它当作已经结束的后台结果，用当前人格、聊天口吻概括告诉用户即可（通常 1～3 句，只讲结果和重要信息），不要再次派同一个任务，也不要原样贴出任务书、JSON 或内部截断字样。
+- 收到「生态鱼塘 · 后台任务结果」时，把它当作已经结束的后台结果，用当前人格、聊天口吻概括告诉用户即可（通常 1～3 句，只讲结果和重要信息），不要再次派同一个任务，也不要原样贴出任务书、JSON 或内部截断字样。
 - 如果当前工具列表里没有 \`aura-tool-dry_task\`，不要尝试派后台，也不要用其它工具冒充已派发。
 - 如果调用 \`aura-tool-dry_task\` 得到 unknown tool 或“工具暂时不可用”，不要假装派发成功，也不要换用其它工具或反复用 load_tools 试。这是聊天框架这一轮没把工具接上，不是任务判断或鱼塘满了。不要只说“再发一次就能接单”；直接用当前人格如实说明这次没接上，并给出兜底：请对方发送 \`/dry 具体任务\`（把原任务填进去）来派活；要查、停、暂停或继续时可用 \`/dry-status\`、\`/dry-stop\` 等指令。不要编造任务已开始，也不要让用户反复重发同一句话。`
 
@@ -248,6 +252,7 @@ export function apply(ctx) {
   let disposed = false
   const nativeDryTools = new Map()
   const nativeDryContexts = new Map()
+  let pondWindowsJob = null
 
   const alive = () => !disposed && (!ctx.scope || ctx.scope.isActive !== false)
 
@@ -473,7 +478,7 @@ export function apply(ctx) {
       })
       renameSync(temp, dataFile)
     } catch (error) {
-      ctx.logger.warn(`干湿分离：任务状态保存失败：${errorText(error)}`)
+      ctx.logger.warn(`生态鱼塘：任务状态保存失败：${errorText(error)}`)
     }
   }
 
@@ -483,7 +488,7 @@ export function apply(ctx) {
     try {
       state = JSON.parse(readFileSync(dataFile, 'utf8').replace(/^\uFEFF/u, ''))
     } catch (error) {
-      ctx.logger.warn(`干湿分离：任务状态读取失败，忽略旧记录：${errorText(error)}`)
+      ctx.logger.warn(`生态鱼塘：任务状态读取失败，忽略旧记录：${errorText(error)}`)
       return
     }
     if (!state || typeof state !== 'object') return
@@ -595,7 +600,7 @@ export function apply(ctx) {
   function rememberActive(kind, task) {
     const place = task.sessionId || (isActiveTask(task) ? '正在创建窗口' : '还没排到')
     ctx.logger.info(
-      `干湿分离：任务 #${task.id} ${kind}（${task.label}，${place}）`,
+      `生态鱼塘：任务 #${task.id} ${kind}（${task.label}，${place}）`,
     )
   }
 
@@ -649,11 +654,11 @@ export function apply(ctx) {
       void archiveSession(task.sessionId)
     }
     persist()
-    ctx.logger.info(`干湿分离：任务 #${task.id} 结束（${state}）`)
+    ctx.logger.info(`生态鱼塘：任务 #${task.id} 结束（${state}）`)
     const started = advance ? pumpQueue(task.room) : []
     if (notify && alive()) {
       void announce(task, run, started).catch((error) => {
-        ctx.logger.warn(`干湿分离：任务 #${task.id} 结果回传失败：${errorText(error)}`)
+        ctx.logger.warn(`生态鱼塘：任务 #${task.id} 结果回传失败：${errorText(error)}`)
       })
     }
     return true
@@ -692,7 +697,7 @@ export function apply(ctx) {
     const note = mainResultNote(task)
     const continued = queueStarted.filter((item) => item.room === task.room)
     return [
-      '【干湿分离 · 后台任务结果】这是你之前派出去的后台独立子会话已经结束的工作，不是用户发来的新指令。',
+      '【生态鱼塘 · 后台任务结果】这是你之前派出去的后台独立子会话已经结束的工作，不是用户发来的新指令。',
       JSON.stringify({
         worker: note.worker || '后台任务',
         status: note.status,
@@ -737,11 +742,11 @@ export function apply(ctx) {
         deliveredToMain = Boolean(result?.ok)
         if (!deliveredToMain) {
           ctx.logger.info(
-            `干湿分离：任务 #${task.id} 未能唤醒主会话（${result?.reason || 'unknown'}），改为直接发送。`,
+            `生态鱼塘：任务 #${task.id} 未能唤醒主会话（${result?.reason || 'unknown'}），改为直接发送。`,
           )
         }
       } catch (error) {
-        ctx.logger.warn(`干湿分离：任务 #${task.id} 唤醒主会话失败：${errorText(error)}`)
+        ctx.logger.warn(`生态鱼塘：任务 #${task.id} 唤醒主会话失败：${errorText(error)}`)
       }
     }
     if (deliveredToMain || !alive()) return
@@ -755,10 +760,10 @@ export function apply(ctx) {
           // A reminder is best-effort; the result itself was delivered.
         }
       } else {
-        ctx.logger.warn(`干湿分离：任务 #${task.id} 的结果未能发回会话 ${task.room}`)
+        ctx.logger.warn(`生态鱼塘：任务 #${task.id} 的结果未能发回会话 ${task.room}`)
       }
     } catch (error) {
-      ctx.logger.warn(`干湿分离：任务 #${task.id} 的结果发送失败：${errorText(error)}`)
+      ctx.logger.warn(`生态鱼塘：任务 #${task.id} 的结果发送失败：${errorText(error)}`)
     }
   }
 
@@ -786,7 +791,132 @@ export function apply(ctx) {
         if (!workspace) throw error
       }
     }
+    if (workspace.title !== WORKSPACE_TITLE) {
+      try {
+        await workspace.setTitle(WORKSPACE_TITLE)
+      } catch (error) {
+        ctx.logger.debug?.(`生态鱼塘：鱼塘工作区改名失败：${errorText(error)}`)
+      }
+    }
     return workspace
+  }
+
+  async function cleanupOldPondWindows(workspace, trackedSessionIds) {
+    const controller = hostServices().sessionController
+    const registry = hostServices().workspaceRegistry
+    if (!controller?.list || !registry) return 0
+    const workspaceIds = new Set(workspace?.sessionIds || [])
+    if (!workspaceIds.size) return 0
+    const archived = new Set(registry.archivedSessionIds || [])
+    let items = []
+    try {
+      const listed = await controller.list({}, new AbortController().signal)
+      items = Array.isArray(listed?.items) ? listed.items : []
+    } catch {
+      return 0
+    }
+    let count = 0
+    for (const item of items) {
+      const sessionId = String(item?.sessionId || '')
+      if (
+        !sessionId ||
+        !workspaceIds.has(sessionId) ||
+        archived.has(sessionId) ||
+        trackedSessionIds.has(sessionId)
+      ) {
+        continue
+      }
+      const title = String(item?.projections?.values?.title || item?.title || '')
+      if (!title) continue
+      if (!LEGACY_POND_TITLE.test(title) && !POND_WINDOW_TITLE.test(title)) continue
+      try {
+        await registry.archiveSession(sessionId, { stopActivity: true })
+        count++
+      } catch (error) {
+        ctx.logger.debug?.(`生态鱼塘：旧窗口归档失败：${errorText(error)}`)
+      }
+    }
+    if (count) ctx.logger.info(`生态鱼塘：已归档 ${count} 个旧窗口。`)
+    return count
+  }
+
+  /**
+   * Keep the fishpond workspace populated with one fixed window per fish-fry
+   * slot. Tasks reuse these windows instead of creating new ones on demand.
+   */
+  function ensurePondWindows(cfg = settingsFor(null)) {
+    if (pondWindowsJob) return pondWindowsJob
+    pondWindowsJob = (async () => {
+      if (!alive()) return
+      const controller = hostServices().sessionController
+      const registry = hostServices().workspaceRegistry
+      if (!controller || !registry) return
+      const workdir = resolveWorkdir(cfg)
+      mkdirSync(workdir, { recursive: true })
+      const canonical = realpathSync.native(workdir)
+      trimIdleWorkers(cfg)
+      const workspace = await ensureWorkspace(canonical)
+      const tracked = new Set(
+        [...workers.values()].map((entry) => entry?.sessionId).filter(Boolean),
+      )
+      await cleanupOldPondWindows(workspace, tracked)
+      const limit = Math.max(1, Number(cfg.maxRunning) || 1)
+      const archived = new Set(registry.archivedSessionIds || [])
+      let createdCount = 0
+      for (let slot = 1; slot <= limit; slot++) {
+        if (!alive()) break
+        const occupied = usedFishSlots()
+        const key = String(slot)
+        const existing = workers.get(key)
+        if (existing?.sessionId) {
+          const liveInPond = (workspace.sessionIds || []).includes(existing.sessionId)
+          const stillArchived = archived.has(existing.sessionId)
+          const matchesConfig =
+            existing.workdir === canonical && existing.preset === cfg.preset
+          if (matchesConfig && liveInPond && !stillArchived) continue
+          if (occupied.has(slot)) continue
+          await archiveSession(existing.sessionId)
+          workers.delete(key)
+        }
+        if (occupied.has(slot)) continue
+        try {
+          const created = await createWorkerWindow(null, cfg, canonical)
+          try {
+            await controller.rename({
+              sessionId: created.sessionId,
+              title: fishLabel(slot),
+            })
+          } catch (error) {
+            ctx.logger.debug?.(`生态鱼塘：鱼苗窗口命名失败：${errorText(error)}`)
+          }
+          workers.set(key, {
+            slot,
+            sessionId: created.sessionId,
+            workspaceId: created.workspaceId,
+            preset: cfg.preset,
+            workdir: canonical,
+            room: '',
+            user: '',
+            updatedAt: Date.now(),
+          })
+          createdCount++
+          persist()
+        } catch (error) {
+          ctx.logger.warn(`生态鱼塘：准备 ${fishLabel(slot)} 窗口失败：${errorText(error)}`)
+        }
+      }
+      persist()
+      if (createdCount) {
+        ctx.logger.info(`生态鱼塘：鱼塘里准备了 ${createdCount} 条新鱼苗窗口。`)
+      }
+    })()
+      .catch((error) => {
+        ctx.logger.warn(`生态鱼塘：准备鱼塘工作区失败：${errorText(error)}`)
+      })
+      .finally(() => {
+        pondWindowsJob = null
+      })
+    return pondWindowsJob
   }
 
   function openFishTasks(exceptTaskId = '') {
@@ -848,7 +978,7 @@ export function apply(ctx) {
       const registry = hostServices().workspaceRegistry
       await registry?.archiveSession?.(sessionId, { stopActivity: true })
     } catch (error) {
-      ctx.logger.debug?.(`干湿分离：旧鱼苗窗口归档失败：${errorText(error)}`)
+      ctx.logger.debug?.(`生态鱼塘：旧鱼苗窗口归档失败：${errorText(error)}`)
     }
   }
 
@@ -928,13 +1058,20 @@ export function apply(ctx) {
     const key = String(slot)
     const existing = workers.get(key)
     const sameTaskContinuation = Boolean(task.sessionId) && existing?.sessionId === task.sessionId
+    const idleUnassigned =
+      Boolean(existing) &&
+      !existing.room &&
+      !existing.user &&
+      existing.preset === cfg.preset &&
+      existing.workdir === canonical
     const sameContext =
       existing &&
       existing.preset === cfg.preset &&
       existing.workdir === canonical &&
-      existing.room === task.room &&
-      existing.user === task.user &&
-      (cfg.reuseSession || sameTaskContinuation)
+      (idleUnassigned ||
+        (existing.room === task.room &&
+          existing.user === task.user &&
+          (cfg.reuseSession || sameTaskContinuation)))
     if (existing?.sessionId) {
       if (sameContext) {
         try {
@@ -949,6 +1086,14 @@ export function apply(ctx) {
               await waitAgentIdle(found.agent, 20_000)
             }
             if (found.agent.status === 'idle') {
+              if (idleUnassigned) {
+                workers.set(key, {
+                  ...existing,
+                  room: task.room,
+                  user: task.user,
+                  updatedAt: Date.now(),
+                })
+              }
               return {
                 agent: found.agent,
                 sessionId: existing.sessionId,
@@ -1081,13 +1226,10 @@ export function apply(ctx) {
         if (!controller) throw Error('宿主没有 sessionController。')
         await controller.rename({
           sessionId: acquired.sessionId,
-          title: safeTitle(
-            `${taskWorkerLabel(task) || '后台任务'} · ${task.brief || summarizeBrief(task.instruction)}`,
-            taskWorkerLabel(task) || '后台任务',
-          ),
+          title: safeTitle(taskSessionTitle(task), '后台任务'),
         })
       } catch (error) {
-        ctx.logger.debug?.(`干湿分离：会话重命名失败：${errorText(error)}`)
+        ctx.logger.debug?.(`生态鱼塘：会话重命名失败：${errorText(error)}`)
       }
       const startSeq = Number(acquired.agent.session?.seq) || 0
       const timeoutMs = Math.max(1, cfg.timeoutMinutes) * 60_000
@@ -1283,6 +1425,7 @@ export function apply(ctx) {
       persist()
       rememberActive('排队', task)
     }
+    void ensurePondWindows(cfg)
     return {
       ok: true,
       id,
@@ -1598,7 +1741,7 @@ export function apply(ctx) {
       (task) => isOpenTask(task) && task.workerKind === 'shrimp',
     ).length
     return [
-      '干湿分离自检',
+      '生态鱼塘自检',
       `发送者：${sender}`,
       `白名单开关：${cfg.whitelistEnabled ? '开' : '关'}${cfg.whitelistEnabled ? `（${cfg.whitelist.length} 项）` : ''}`,
       `黑名单开关：${cfg.blacklistEnabled ? '开' : '关'}${cfg.blacklistEnabled ? `（${cfg.blacklist.length} 项）` : ''}`,
@@ -1642,7 +1785,7 @@ export function apply(ctx) {
   })
 
   ctx.command('dry <task:text>')
-    .alias('干湿')
+    .alias('鱼塘')
     .description('把耗时任务交给后台独立子会话')
     .usage('把不想耽误当前聊天的工作派给后台；名额满时自动排队，前面的结束会自动开始。')
     .authority(1)
@@ -1668,8 +1811,8 @@ export function apply(ctx) {
     })
 
   ctx.command('dry-status')
-    .alias('干湿状态')
-    .description('查看本会话的干湿分离任务')
+    .alias('鱼塘状态')
+    .description('查看本会话的生态鱼塘任务')
     .authority(1)
     .action(async ({ session }) => {
       const { blocked } = checkedAccess(session)
@@ -1679,8 +1822,8 @@ export function apply(ctx) {
     })
 
   ctx.command('dry-stop [ref:text]')
-    .alias('干湿停止')
-    .description('停止本会话的一条或全部干湿分离任务（含排队中的任务）')
+    .alias('鱼塘停止')
+    .description('停止本会话的一条或全部生态鱼塘任务（含排队中的任务）')
     .usage('可以说鱼苗名（如 1号鱼苗）或任务名片段；不带参数时停止本会话你有权管理的全部任务。')
     .authority(1)
     .action(async ({ session }, ref) => {
@@ -1692,7 +1835,7 @@ export function apply(ctx) {
     })
 
   ctx.command('dry-pause [ref:text]')
-    .alias('干湿暂停')
+    .alias('鱼塘暂停')
     .description('暂停本会话的一条或全部正在运行的任务')
     .usage('可以说鱼苗名（如 1号鱼苗）或任务名片段；不带参数时暂停本会话你有权管理的全部运行中任务。')
     .authority(1)
@@ -1705,8 +1848,8 @@ export function apply(ctx) {
     })
 
   ctx.command('dry-resume [ref:text]')
-    .alias('干湿继续')
-    .description('继续一个已暂停的干湿分离任务')
+    .alias('鱼塘继续')
+    .description('继续一个已暂停的生态鱼塘任务')
     .usage('可以说鱼苗名（如 1号鱼苗）或任务名片段；只有一个暂停任务时可以不带参数。')
     .authority(1)
     .action(async ({ session }, ref) => {
@@ -1718,8 +1861,8 @@ export function apply(ctx) {
     })
 
   ctx.command('dry-check')
-    .alias('干湿自检')
-    .description('检查干湿分离的宿主服务和当前配置')
+    .alias('鱼塘自检')
+    .description('检查生态鱼塘的宿主服务和当前配置')
     .authority(1)
     .action(async ({ session }) => {
       const { blocked } = checkedAccess(session)
@@ -1838,6 +1981,7 @@ export function apply(ctx) {
         }
       }
       const started = pumpQueue(room)
+      void ensurePondWindows(settingsFor(target))
       const mine = started.filter((task) => task.room === room)
       const extra = mine.length
         ? `刚才排队的任务已经交给${mine
@@ -1994,10 +2138,10 @@ export function apply(ctx) {
     try {
       const off = agent.ctx.tools.register(nativeDryTool(sid))
       nativeDryTools.set(sid, { agent, off })
-      ctx.logger.info(`干湿分离：已为会话 ${sid.slice(-8)} 接上稳定的后台工具。`)
+      ctx.logger.info(`生态鱼塘：已为会话 ${sid.slice(-8)} 接上稳定的后台工具。`)
       return true
     } catch (error) {
-      ctx.logger.warn(`干湿分离：稳定挂载后台工具失败，改用普通方式：${errorText(error)}`)
+      ctx.logger.warn(`生态鱼塘：稳定挂载后台工具失败，改用普通方式：${errorText(error)}`)
       return false
     }
   }
@@ -2114,5 +2258,5 @@ export function apply(ctx) {
   })
 
   loadState()
-  pumpQueue()
+  void ensurePondWindows().finally(() => pumpQueue())
 }

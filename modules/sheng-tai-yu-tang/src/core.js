@@ -156,13 +156,13 @@ export function actorAccess(settings, userId, target) {
   if (!id) return { allowed: false, reason: '没有识别到发消息者的唯一用户 ID。' }
   if (!cfg.whitelistEnabled && !cfg.blacklistEnabled) return { allowed: true, reason: '' }
   if (cfg.blacklistEnabled && cfg.blacklist.some((entry) => filterEntryMatches(entry, id, target))) {
-    return { allowed: false, reason: '这个用户或当前会话在干湿分离的黑名单里。' }
+    return { allowed: false, reason: '这个用户或当前会话在生态鱼塘的黑名单里。' }
   }
   if (
     cfg.whitelistEnabled &&
     !cfg.whitelist.some((entry) => filterEntryMatches(entry, id, target))
   ) {
-    return { allowed: false, reason: '这个用户和当前会话都不在干湿分离的白名单里。' }
+    return { allowed: false, reason: '这个用户和当前会话都不在生态鱼塘的白名单里。' }
   }
   return { allowed: true, reason: '' }
 }
@@ -180,7 +180,7 @@ export function pluginAccess(settings, userId, target, authority) {
     if (Number(authority) >= 5) return { allowed: true, reason: '' }
     return {
       allowed: false,
-      reason: '干湿分离目前仅主人可用（需要权限等级 5）。要放宽，请在插件配置里关闭「仅主人可用」。',
+      reason: '生态鱼塘目前仅主人可用（需要权限等级 5）。要放宽，请在插件配置里关闭「仅主人可用」。',
     }
   }
   return actorAccess(cfg, userId, target)
@@ -213,6 +213,11 @@ export function taskWorkerPhrase(task) {
   if (!task) return ''
   if (task.workerKind === 'shrimp') return '小虾米'
   return task.worker ? `鱼塘${Number(task.worker)}号鱼苗` : ''
+}
+
+/** The DSH sidebar title is deliberately just the worker name, not the task. */
+export function taskSessionTitle(task) {
+  return taskWorkerLabel(task) || '后台任务'
 }
 
 /** Human-readable sender identity; never assume the platform is QQ. */
@@ -366,7 +371,7 @@ export function formatStatus(tasks, options = {}) {
     )
     .sort((a, b) => Number(b.id) - Number(a.id))
   const listed = [...open, ...closed].slice(0, limit)
-  if (listed.length === 0) return '当前会话没有干湿分离任务。'
+  if (listed.length === 0) return '当前会话没有生态鱼塘任务。'
   const active = rows.filter(isActiveTask).length
   const paused = rows.filter((task) => task.state === 'paused').length
   const queued = rows.filter((task) => task.state === 'queued').length
@@ -408,7 +413,7 @@ export function taskBoard(tasks, options = {}) {
     .sort((a, b) => Number(b.id) - Number(a.id))
     .slice(0, 6)
   if (!open.length && !recent.length) return ''
-  const lines = ['【干湿分离 · 本会话后台任务（系统资料，不是用户消息）】']
+  const lines = ['【生态鱼塘 · 本会话后台任务（系统资料，不是用户消息）】']
   if (open.length) {
     lines.push('当前任务：')
     for (const task of open) lines.push(boardLine(task, now))
@@ -487,7 +492,7 @@ export function resumedReply(task) {
 export function workerPrompt(task, workdir, options = {}) {
   const goal = String(task.instruction || '').trim()
   return [
-    '你是「干湿分离」鱼塘安排的后台独立子会话，只负责把下面这一件活干完。',
+    '你是「生态鱼塘」鱼塘安排的后台独立子会话，只负责把下面这一件活干完。',
     '主聊天仍在正常进行；不要试图陪聊、不要给对方发聊天平台消息、不要再次委派或创建新的子会话。',
     '这个窗口可能做过别的任务；不要引用、复述或泄露之前任务的内容，也不要受之前任务影响。',
     ...(options.resumed
@@ -512,7 +517,7 @@ export function directResultText(task) {
   const goal = task.brief || summarizeBrief(task.instruction)
   const result = task.result || task.detail || '（没有返回文字结果）'
   const worker = taskWorkerLabel(task) || '后台任务'
-  return `【干湿分离】${worker} ${status}\n任务：${goal}\n${result}`
+  return `【生态鱼塘】${worker} ${status}\n任务：${goal}\n${result}`
 }
 
 export function mainResultNote(task) {
