@@ -23,6 +23,9 @@ import {
   taskName,
   taskReferenceMatches,
   taskSummary,
+  taskUserLabel,
+  taskWorkerLabel,
+  taskWorkerPhrase,
   workerPrompt,
 } from '../src/core.js'
 
@@ -45,6 +48,11 @@ test('filter entries match sender QQ numbers and group numbers only', () => {
   assert.equal(filterEntryMatches('private:10001', '10001', privateTarget), false)
   assert.equal(filterEntryMatches('group:792670466#qq/bot-1', '10001', groupTarget), false)
   assert.equal(filterEntryMatches('群：792670466', '10001', groupTarget), true)
+  assert.equal(filterEntryMatches('user:alice', 'alice', privateTarget), true)
+  assert.equal(filterEntryMatches('alice', 'alice', privateTarget), true)
+  assert.equal(filterEntryMatches('group:room-1', 'alice', { ...groupTarget, id: 'room-1' }), true)
+  assert.equal(filterEntryMatches('user:alice', 'alice', groupTarget), true)
+  assert.equal(filterEntryMatches('group:room-1', 'alice', privateTarget), false)
 })
 
 test('both switches off allows everyone even when old lists have entries', () => {
@@ -101,12 +109,15 @@ test('both switches can be on together and the blacklist wins when both match', 
   assert.equal(actorAccess(byPerson, '30003', privateTarget).allowed, false)
 })
 
-test('the same semantic QQ/group entry cannot appear on both lists', () => {
+test('the same semantic user/group entry cannot appear on both lists', () => {
   assert.deepEqual(filterOverlapKeys({ whitelist: ['123'], blacklist: ['123'] }), [
-    'qq:123',
+    'user:123',
     'group:123',
   ])
-  assert.deepEqual(filterOverlapKeys({ whitelist: ['123'], blacklist: ['qq:123'] }), ['qq:123'])
+  assert.deepEqual(filterOverlapKeys({ whitelist: ['123'], blacklist: ['qq:123'] }), ['user:123'])
+  assert.deepEqual(filterOverlapKeys({ whitelist: ['123'], blacklist: ['user:123'] }), [
+    'user:123',
+  ])
   assert.deepEqual(filterOverlapKeys({ whitelist: ['123'], blacklist: ['group:123'] }), [
     'group:123',
   ])
@@ -116,9 +127,12 @@ test('the same semantic QQ/group entry cannot appear on both lists', () => {
   assert.deepEqual(filterOverlapKeys({ whitelist: ['qq:123'], blacklist: ['group:123'] }), [])
   assert.deepEqual(filterOverlapKeys({ whitelist: ['张三'], blacklist: ['123'] }), [])
   assert.deepEqual(filterOverlapKeys({ whitelist: ['qq:123'], blacklist: [] }), [])
+  assert.deepEqual(filterOverlapKeys({ whitelist: ['alice'], blacklist: ['user:alice'] }), [
+    'user:alice',
+  ])
 })
 
-test('ownerOnly defaults on, blocks non-owners and lets the owner bypass QQ filters', () => {
+test('ownerOnly defaults on, blocks non-owners and lets the owner bypass user filters', () => {
   const open = { whitelist: ['1'], blacklist: ['2'] }
   assert.equal(pluginAccess(open, '10001', privateTarget, 1).allowed, false)
   assert.match(pluginAccess(open, '10001', privateTarget, 1).reason, /仅主人/u)
@@ -178,11 +192,13 @@ test('task ids accept an optional # prefix and reject other text', () => {
 
 test('task references resolve by id, exact name and fuzzy keyword', () => {
   const rows = [
-    { id: '3', instruction: '整理蓝鲸计划，输出报告', label: '群 792670466' },
-    { id: '4', instruction: '只回复摸鱼测试成功', label: '私聊 tester' },
+    { id: '3', worker: 3, workerKind: 'fish', instruction: '整理蓝鲸计划，输出报告', label: '群 792670466' },
+    { id: '4', worker: 4, workerKind: 'fish', instruction: '只回复摸鱼测试成功', label: '私聊 tester' },
   ]
   assert.equal(resolveTaskReference(rows, '#3').task.id, '3')
   assert.equal(resolveTaskReference(rows, '4').task.id, '4')
+  assert.equal(resolveTaskReference(rows, '1号鱼苗').task, null)
+  assert.equal(resolveTaskReference(rows, '3号鱼苗').task.id, '3')
   assert.equal(resolveTaskReference(rows, '蓝鲸').task.id, '3')
   assert.equal(resolveTaskReference(rows, '摸鱼').task.id, '4')
   assert.equal(resolveTaskReference(rows, '不存在的任务').task, null)
@@ -191,19 +207,21 @@ test('task references resolve by id, exact name and fuzzy keyword', () => {
 
 test('ambiguous fuzzy references ask for a clearer name instead of guessing', () => {
   const rows = [
-    { id: '3', instruction: '整理蓝鲸计划', label: '' },
-    { id: '5', instruction: '整理蓝鲸资料', label: '' },
+    { id: '3', worker: 1, workerKind: 'fish', instruction: '整理蓝鲸计划', label: '' },
+    { id: '5', worker: 2, workerKind: 'fish', instruction: '整理蓝鲸资料', label: '' },
   ]
   const found = resolveTaskReference(rows, '蓝鲸')
   assert.equal(found.task, null)
   assert.match(found.error, /多个任务/u)
-  assert.match(found.error, /#3/u)
-  assert.match(found.error, /#5/u)
+  assert.match(found.error, /#1鱼苗/u)
+  assert.match(found.error, /#2鱼苗/u)
 })
 
 test('paused tasks are open but not active, and are marked resumable', () => {
   const paused = {
     id: '3',
+    worker: 2,
+    workerKind: 'fish',
     state: 'paused',
     instruction: '整理蓝鲸计划',
     createdAt: 0,
@@ -212,7 +230,7 @@ test('paused tasks are open but not active, and are marked resumable', () => {
   }
   assert.equal(isActiveTask(paused), false)
   assert.equal(isOpenTask(paused), true)
-  assert.match(taskSummary(paused, 10_000), /#3 · 已暂停（可继续） · 整理蓝鲸计划/u)
+  assert.match(taskSummary(paused, 10_000), /#2鱼苗 · 已暂停（可继续） · 整理蓝鲸计划/u)
   const panel = formatStatus([paused], { now: 10_000 })
   assert.match(panel, /暂停了 1 个/u)
 })
@@ -228,7 +246,7 @@ test('queued tasks are open but not active, and report their queue state', () =>
   }
   assert.equal(isActiveTask(queued), false)
   assert.equal(isOpenTask(queued), true)
-  assert.match(taskSummary(queued, 5000), /#4 · 排队中（等前面的完成） · 唱光年之外/u)
+  assert.match(taskSummary(queued, 5000), /排队 · 排队中（等前面的完成） · 唱光年之外/u)
   const panel = formatStatus(
     [
       { id: '3', state: 'running', instruction: '唱泡沫', createdAt: 0, startedAt: 1000 },
@@ -239,17 +257,22 @@ test('queued tasks are open but not active, and report their queue state', () =>
   assert.match(panel, /正在跑 1 个，排队 1 个/u)
 })
 
-test('queue reply names what is running now and says the new task will start later', () => {
-  const running = { id: '3', instruction: '唱泡沫' }
-  const waiting = { id: '4', instruction: '唱光年之外' }
-  const reply = queuedReply(waiting, { active: [running], position: 1 })
-  assert.match(reply, /任务 #4 先排上队/u)
-  assert.match(reply, /现在先忙 #3（唱泡沫）/u)
+test('queue reply names the busy fish fry and says the new task waits behind the pond', () => {
+  const running = { id: '3', worker: 1, workerKind: 'fish', instruction: '唱泡沫' }
+  const waiting = { id: '4', worker: 0, workerKind: 'fish', instruction: '唱光年之外' }
+  const reply = queuedReply(waiting, {
+    active: [running],
+    position: 1,
+    roomFish: [running],
+  })
+  assert.match(reply, /鱼塘鱼苗不够用了/u)
+  assert.match(reply, /鱼塘1号鱼苗后面/u)
+  assert.match(reply, /现在先忙 #1鱼苗（唱泡沫）/u)
   assert.match(reply, /前面的结束会自动开始/u)
   const second = queuedReply(waiting, { active: [running], position: 2 })
   assert.match(second, /前面还有 1 个排队的/u)
   const blockedElsewhere = queuedReply(waiting, { active: [], position: 1 })
-  assert.match(blockedElsewhere, /现在后台名额满了/u)
+  assert.match(blockedElsewhere, /现在鱼塘满了/u)
 })
 
 test('main-chat queue replies are detected so no duplicate fallback is appended', () => {
@@ -263,18 +286,27 @@ test('the main-chat task board lists open, paused and recently finished tasks', 
   const rows = [
     {
       id: '3',
+      worker: 1,
+      workerKind: 'fish',
       state: 'running',
       instruction: '整理蓝鲸计划',
       user: '10001',
+      userName: 'Alice',
+      target: { platform: 'telegram', botId: 'bot-1', type: 'group', id: '792670466' },
+      platform: 'telegram',
       label: '群 792670466',
       createdAt: now - 20_000,
       startedAt: now - 15_000,
     },
     {
       id: '4',
+      worker: 2,
+      workerKind: 'fish',
       state: 'paused',
       instruction: '只回复摸鱼测试成功',
       user: '10002',
+      target: groupTarget,
+      platform: 'qq',
       label: '私聊 tester',
       createdAt: now - 40_000,
       startedAt: now - 35_000,
@@ -282,17 +314,25 @@ test('the main-chat task board lists open, paused and recently finished tasks', 
     },
     {
       id: '5',
+      worker: 0,
+      workerKind: 'fish',
       state: 'queued',
       instruction: '唱光年之外',
       user: '10001',
+      target: groupTarget,
+      platform: 'qq',
       label: '群 792670466',
       createdAt: now - 5_000,
     },
     {
       id: '1',
+      worker: 1,
+      workerKind: 'fish',
       state: 'completed',
       instruction: '写一份摘要',
       user: '10001',
+      target: groupTarget,
+      platform: 'qq',
       label: '群 792670466',
       createdAt: now - 90_000,
       startedAt: now - 80_000,
@@ -301,13 +341,34 @@ test('the main-chat task board lists open, paused and recently finished tasks', 
   ]
   const board = taskBoard(rows, { now })
   assert.match(board, /本会话后台任务/u)
-  assert.match(board, /#3 · 执行中/u)
-  assert.match(board, /#4 · 已暂停/u)
-  assert.match(board, /#5 · 排队中/u)
-  assert.match(board, /#1 · 已完成/u)
-  assert.match(board, /发起人 QQ 10001/u)
+  assert.match(board, /#1鱼苗 · 执行中/u)
+  assert.match(board, /#2鱼苗 · 已暂停/u)
+  assert.match(board, /排队 · 排队中/u)
+  assert.match(board, /#1鱼苗 · 已完成/u)
+  assert.match(board, /发起人 telegram Alice（10001）/u)
+  assert.match(board, /发起人 QQ 10002/u)
   assert.match(board, /cancel \/ pause \/ resume/u)
-  assert.match(board, /排队中的任务等前面空出名额会自动开始/u)
+  assert.match(board, /排队中的任务等前面空出鱼苗会自动开始/u)
+})
+
+test('old finished instructions stay out of /dry-status so they cannot be replayed into chat', () => {
+  const now = 10_000_000
+  const panel = formatStatus(
+    [
+      { id: '1', state: 'running', instruction: '现在还在跑', createdAt: now - 1000, startedAt: now - 1000 },
+      {
+        id: '2',
+        state: 'completed',
+        instruction: '旧任务里有 /home/alice/secret',
+        createdAt: now - 10_000_000,
+        startedAt: now - 10_000_000,
+        finishedAt: now - 9_000_000,
+      },
+    ],
+    { now },
+  )
+  assert.match(panel, /现在还在跑/u)
+  assert.doesNotMatch(panel, /secret/u)
 })
 
 test('finished tasks older than the recent window drop out of the task board', () => {
@@ -328,11 +389,24 @@ test('finished tasks older than the recent window drop out of the task board', (
   assert.equal(board, '')
 })
 
-test('start reply tells the main chat what the subtask is doing', () => {
-  const reply = startedReply({ id: '3', instruction: '整理蓝鲸计划，输出报告' })
-  assert.match(reply, /任务 #3/u)
+test('start reply tells the main chat which fish fry took the job', () => {
+  const reply = startedReply({ id: '3', worker: 2, workerKind: 'fish', instruction: '整理蓝鲸计划，输出报告' })
+  assert.match(reply, /鱼塘2号鱼苗/u)
+  assert.doesNotMatch(reply, /任务 #3/u)
   assert.match(reply, /整理蓝鲸计划/u)
   assert.match(reply, /有结果我回来告诉你/u)
+})
+
+test('worker labels distinguish fish fry, shrimp and platform users', () => {
+  assert.equal(taskWorkerLabel({ worker: 4, workerKind: 'fish' }), '#4鱼苗')
+  assert.equal(taskWorkerPhrase({ worker: 4, workerKind: 'fish' }), '鱼塘4号鱼苗')
+  assert.equal(taskWorkerLabel({ workerKind: 'shrimp' }), '小虾米')
+  assert.equal(taskWorkerPhrase({ workerKind: 'shrimp' }), '小虾米')
+  assert.equal(taskWorkerLabel({}), '')
+  assert.equal(
+    taskUserLabel({ target: { platform: 'telegram' }, user: '42', userName: 'Bob' }),
+    'telegram Bob（42）',
+  )
 })
 
 test('fallback briefs extract the first natural clause without truncation markers', () => {
@@ -374,12 +448,14 @@ test('results are not clipped and direct results use the human brief', () => {
   const text = `${'a'.repeat(300)}TAIL`
   const direct = directResultText({
     id: '3',
+    worker: 2,
+    workerKind: 'fish',
     state: 'completed',
     instruction: '检查 README，找出问题。验收标准：给出结论。',
     brief: '检查 README',
     result: text,
   })
-  assert.match(direct, /后台任务 #3 已完成/u)
+  assert.match(direct, /#2鱼苗 已完成/u)
   assert.match(direct, /任务：检查 README/u)
   assert.ok(direct.includes(text))
   assert.doesNotMatch(direct, /已截断/u)

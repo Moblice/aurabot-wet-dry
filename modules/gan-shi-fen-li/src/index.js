@@ -31,24 +31,29 @@ import {
   summarizeBrief,
   taskBoard,
   taskName,
+  taskUserLabel,
+  taskWorkerLabel,
+  taskWorkerPhrase,
   workerPrompt,
 } from './core.js'
 
 export const name = '干湿分离'
-export const version = '1.5.0'
+export const version = '1.6.0'
 export const description = '聊天归聊天，干活归干活，工作也得配合摸鱼。'
 export const toolNames = ['dry_task']
 export const toolSummary =
-  '把耗时任务交给后台独立子会话，完成后回传结果；并发满会自动排队，可查任务、暂停、继续、停止或换任务。'
+  '把耗时任务交给固定鱼塘里的后台鱼苗执行，完成后回传结果；鱼塘满会排队或询问加鱼苗/小虾米，可查任务、暂停、继续、停止或换任务。'
 
 const NATIVE_TOOL_NAME = 'aura-tool-dry_task'
-const DRY_TOOL_DESCRIPTION = `聊天归聊天，干活归干活。当前对话遇到需要较长时间、多步、且不必马上给最终结果的工作（读写代码、跑命令、查长资料、处理文件、多步分析等），且继续做会耽误聊天时，用 action=start 把任务交给后台独立子会话。名额够时立即开始；全局或本会话并发已满时，start 会自动把新任务排进队列，等前面的结束自动开始。调用 start/replace 时一并传 brief：用 1～2 句人话告诉用户后台要去做什么，只写目标和关键对象，不要照搬完整任务书、验收标准或内部命令；这个 brief 会用于主聊天的开头回复。start 成功（无论立即开始还是排队）后必须立刻用当前人格、像平时聊天一样自然告诉用户后台开始做什么、排队情况（如果排队，说明现在先忙什么）和任务编号，通常 1～2 句，不能只回“已接单”“好的”或“排队了”，也不要把工具 JSON、任务书、验收标准或内部截断字样发给用户；随后继续聊天，不要等待或轮询。普通问答、闲聊、简单短查询、必须马上回答的内容不要派。status 查看本会话后台任务清单。用户只是追加/并行请求（如“再来一首”）时用 start，不要取消旧任务。用户改口要替换旧任务（如“算了，还是换成…”）时用 replace（ref 传旧任务，task 传新任务）；只有明确说旧的都不要了才传 all=true。用户用编号或模糊名字要你停、暂停、继续时，分别用 cancel、pause、resume；ref 填编号或任务名里的关键词，不必等用户说全名，也不必要求固定指令。排队中的任务不能 pause，可以用 cancel 取消。只有用户明确说全部停止/都暂停时才传 all=true。不要把 stop 当成 pause，暂停的任务可以 resume。`
+const DRY_TOOL_DESCRIPTION = `聊天归聊天，干活归干活。当前对话遇到需要较长时间、多步、且不必马上给最终结果的工作（读写代码、跑命令、查长资料、处理文件、多步分析等），且继续做会耽误聊天时，用 action=start 把任务交给后台独立子会话。后台按「鱼脑容量」固定养着一塘鱼苗，鱼苗名是 #1鱼苗、#2鱼苗……；每次派活会找一条空闲鱼苗，可用鱼苗不够时自动排队，不会无限新开窗口。调用 start/replace 时一并传 brief：用 1～2 句人话写给用户看，只写要做什么、关键对象/文件，不要贴完整任务书、验收标准或内部命令。start 成功后必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给鱼塘几号鱼苗了、要做什么，通常 1～2 句；不要提内部任务流水号，不要只回“已接单”“好的”，也不要把工具 JSON、任务书或验收标准原样发给用户；然后继续聊天，不要等待或轮询。status 查看本会话后台任务清单。用户只是追加/并行请求时用 start，不要取消旧任务。用户改口要替换旧任务时用 replace（ref 传旧任务，task 传新任务）；只有明确说旧的都不要了才传 all=true。用户用鱼苗名、编号或模糊名字要你停、暂停、继续时，分别用 cancel、pause、resume；ref 填鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词，不必等用户说全名，也不必要求固定指令。排队中的任务不能 pause，可以用 cancel 取消。只有用户明确说全部停止/都暂停时才传 all=true。不要把 stop 当成 pause，暂停的任务可以 resume。
+鱼塘满了时，工具会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，就直接用一两句人话说明鱼塘满了、这条先排在几号鱼苗后面，等它空出来会自动接上。若鱼塘全被别的主聊天占用、当前聊天在鱼塘里没有鱼苗，必须停下来问用户：要等鱼苗空出来、加一条鱼苗（把鱼脑容量调大），还是临时丢给小虾米；不要擅自决定。只有用户明确同意后，才用 add_fish 加一条鱼苗，或用 shrimp 把指定排队任务交给临时小虾米。add_fish 和 shrimp 只有主人能用；小虾米每次使用都要重新征得用户同意，而且同一时间只有一个小虾米。不要替用户假装已经同意，也不要连续调用它们试探。普通问答、闲聊、简单短查询、必须马上回答的内容不要派。`
+
 const DRY_TOOL_PROPERTIES = {
   action: {
     type: 'string',
-    enum: ['start', 'status', 'pause', 'resume', 'cancel', 'replace'],
+    enum: ['start', 'status', 'pause', 'resume', 'cancel', 'replace', 'add_fish', 'shrimp'],
     description:
-      'start 派活/排队，status 查任务，pause 暂停，resume 继续，cancel 停止，replace 停掉旧任务并开新任务。',
+      'start 派活/排队，status 查任务，pause 暂停，resume 继续，cancel 停止，replace 停掉旧任务并开新任务；add_fish 加一条鱼苗（加大鱼脑容量），shrimp 把排队的任务交给临时小虾米（都要用户明确同意，且只有主人能用）。',
   },
   task: {
     type: 'string',
@@ -62,7 +67,7 @@ const DRY_TOOL_PROPERTIES = {
   ref: {
     type: 'string',
     description:
-      'action=pause/resume/cancel/replace 时要操作的任务：编号（如 3、#3）或任务名里的关键词（可模糊，例如“蓝鲸”）。',
+      'action=pause/resume/cancel/replace/shrimp 时要操作的任务：鱼苗名（如“1号鱼苗”“#1鱼苗”）、编号或任务名里的关键词（可模糊，例如“蓝鲸”）。',
   },
   all: {
     type: 'boolean',
@@ -79,54 +84,55 @@ const DRY_TOOL_OUTPUT_SCHEMA = {
     id: { type: 'string' },
     name: { type: 'string' },
     queued: { type: 'boolean' },
+    worker: { type: 'string' },
   },
   required: ['ok', 'message'],
 }
 
 export const usage = `聊天归聊天，干活归干活。
 
-- 模型会自行判断：遇到耗时、多步、会耽误当前聊天的活儿时，用聊天工具把任务派给一个后台独立子会话；普通问答和闲聊不会派。
-- **默认仅主人可用**：后台子会话会拿到本机命令、文件和联网工具，所以市场版默认只允许 Aurabot 主人（权限等级 5）派活、查任务和管理任务。需要让白名单里的其他人也能用时，在配置里关闭「仅主人可用」；关闭后才按 QQ/群筛选放行。
-- **开始派活时，模型会先写一句给用户看的人话简述（做什么、关键对象/文件），主聊天用当前人格自然告诉你后台在做什么（带编号）；不贴完整任务书、验收标准或内部 JSON，也不会出现截断字样。**
-- 主聊天窗口每轮都能看到本会话的后台任务清单，知道有哪些任务、编号和状态。你像平时聊天一样说「停掉蓝鲸那个」「把蓝鲸暂停一下」「继续蓝鲸」「全停」即可，不需要固定指令，也不一定要说全名。
-- 只是追加任务时，名额够就并行开新的。名额满了会说现在先忙什么并自动排队，前面的结束之后自动接着做；如果只是换主意（例如「算了，还是唱光年之外」），会说旧任务停掉、新任务开始或排上队。
-- 子会话出现在 DSH 侧栏的工作区「干湿分离 · 后台活」里。可以复用同一个干活窗口，也可以每单新开；暂停的任务会保留窗口，恢复后从同一任务继续。
-- 完成后默认先把结果送回主会话，由当前人格决定怎么回复；群聊中无法唤醒主会话时直接发回原会话，并给下一轮主会话留一条结果提醒。
-- 白名单和黑名单按**发消息的 QQ 号或当前主聊天的群号**筛选，不是随机子任务窗口 ID，也不是内部房间键。仅在关闭「仅主人可用」后生效。两个筛选开关都关闭时所有 QQ 都能用；只开白名单时只允许名单里的 QQ 或群；只开黑名单时名单里的 QQ 和群不能用；两个可以同时开，但同一个 QQ/群不能同时写进两边，命中时黑名单优先。
+- 模型会自行判断：遇到耗时、多步、会耽误当前聊天的活儿时，用聊天工具把任务派给后台鱼塘里的一条鱼苗；普通问答和闲聊不会派。
+- **每个平台通用**：发送者身份取当前平台提供的用户 ID 和显示名，不假设平台一定是 QQ；任务归属按“平台 + 机器人 + 用户”，主聊天按“平台 + 机器人 + 聊天”区分，所以不同平台上的同名用户不会混在一起。
+- **鱼塘固定窗口**：鱼脑容量决定鱼塘里有几条鱼苗窗口（#1鱼苗、#2鱼苗……），任务多了会排队，不会无限增加子会话窗口。暂停的任务仍占着自己的鱼苗窗口；需要腾位置就暂停/取消。
+- **默认仅主人可用**：后台鱼苗会拿到本机命令、文件和联网工具，所以默认只允许 Aurabot 主人（权限等级 5）使用。关闭后可按用户/会话 ID 白名单和黑名单放行其他人。
+- **鱼塘满了会先问**：如果当前聊天的鱼苗都忙着，会告诉用户先排在几号鱼苗后面；如果鱼塘被别的主聊天占满、当前聊天没有鱼苗，会询问是等空位、加一条鱼苗（调大鱼脑容量），还是使用临时小虾米。加鱼苗和小虾米都需用户明确同意，且只有主人能用；小虾米每次使用都要重新确认。
+- **开始和结果都像聊天**：开工时用当前人格、1～2 句人话说清交给了鱼塘几号鱼苗、要做什么；结果回到主会话后再由当前人格告诉用户。不贴完整任务书、验收标准、工具 JSON 或内部截断字样。
+- **控制**：主聊天每轮能看到本会话的任务清单。像平时一样说“停掉 1 号鱼苗”“暂停蓝鲸那个”“继续 1 号鱼苗”“全停”即可；不需要固定指令，也不一定要说全名。
+- **平台身份写法**：筛选名单可写平台用户 ID 或群/会话 ID；\`user:abc123\` 表示按发送者 ID，\`group:123456\` 或 \`群:123456\` 表示按当前群/会话 ID。旧写法 \`qq:123456\` 继续兼容，但现在按发送者 ID 通用匹配。
 - 也保留了指令作为备用：
   - \`/dry <任务>\` 或 \`/干湿 <任务>\`：立即派活
   - \`/dry-status\` 或 \`/干湿状态\`：查看本会话的任务
-  - \`/dry-stop [编号或名字]\` 或 \`/干湿停止 [编号或名字]\`：停止任务；不带参数停止本会话全部
-  - \`/dry-pause [编号或名字]\` 或 \`/干湿暂停 [编号或名字]\`：暂停；不带参数暂停全部
-  - \`/dry-resume [编号或名字]\` 或 \`/干湿继续 [编号或名字]\`：继续一个暂停的任务
-  - \`/dry-check\` 或 \`/干湿自检\`：检查宿主服务与当前配置
+  - \`/dry-stop [鱼苗或名字]\` 或 \`/干湿停止 [鱼苗或名字]\`：停止任务；不带参数停止本会话全部
+  - \`/dry-pause [鱼苗或名字]\` 或 \`/干湿暂停 [鱼苗或名字]\`：暂停；不带参数暂停全部
+  - \`/dry-resume [鱼苗或名字]\` 或 \`/干湿继续 [鱼苗或名字]\`：继续一个暂停的任务
+  - \`/dry-check\` 或 \`/干湿自检\`：检查宿主服务、鱼塘占用和当前配置
 
-注意：任务子会话使用配置的 DSH agent preset，通常拥有本机文件、命令和联网工具。默认只有主人能使用；若关闭「仅主人可用」，请在白名单/黑名单里谨慎放行，并只在可信的聊天环境使用。这个插件使用 DSH 原生会话接口（会声明 plugin-internals 能力）。`
+注意：任务子会话使用配置的 DSH agent preset，通常拥有本机文件、命令和联网工具。默认只有主人能使用；若关闭“仅主人可用”，请在白名单/黑名单里谨慎放行，并只在可信的聊天环境使用。这个插件使用 DSH 原生会话接口（会声明 plugin-internals 能力）。`
 
 const settingsSchema = Schema.object({
   ownerOnly: Schema.boolean()
     .default(DEFAULT_SETTINGS.ownerOnly)
     .title('仅主人可用')
-    .description('开启时只允许 Aurabot 主人（权限等级 5）使用，白名单/黑名单不参与；关闭后才按下面的 QQ/群筛选放行其他人。后台子会话带有本机命令、文件和联网工具，建议保持开启。'),
+    .description('开启时只允许 Aurabot 主人（权限等级 5）使用，白名单/黑名单不参与；关闭后才按下面的用户/会话筛选放行其他人。后台子会话带有本机命令、文件和联网工具，建议保持开启。'),
   whitelistEnabled: Schema.boolean()
     .default(DEFAULT_SETTINGS.whitelistEnabled)
     .title('启用白名单')
-    .description('关闭「仅主人可用」后，只允许白名单里的 QQ 号/群使用。可与黑名单同时启用，但同一个 QQ/群不能同时写进两边；命中时黑名单优先。白名单开着但名单为空时，其他人不能用。'),
+    .description('关闭「仅主人可用」后，只允许白名单里的用户 ID 或当前群/会话 ID 使用。可与黑名单同时启用，但同一条目不能同时写进两边；命中时黑名单优先。白名单开着但名单为空时，其他人不能用。'),
   whitelist: Schema.array(Schema.string())
     .default(DEFAULT_SETTINGS.whitelist)
-    .title('白名单 QQ 号 / 群号')
+    .title('白名单用户 ID / 群 ID')
     .description(
-      '每项一个发消息的 QQ 号，或当前主聊天的群号；也可以在数字前写 qq: 或 group: 明确限定。不要填子任务窗口 ID 或内部房间键。',
+      '每项一个当前平台提供的发送者用户 ID，或当前主聊天的群/会话 ID。可写 user:abc123 明确指发送者，或 group:123456 / 群:123456 明确指群；qq: 旧写法继续兼容。不要填子任务窗口 ID 或内部房间键。',
     ),
   blacklistEnabled: Schema.boolean()
     .default(DEFAULT_SETTINGS.blacklistEnabled)
     .title('启用黑名单')
-    .description('关闭「仅主人可用」后，名单里的 QQ 号/群不能派活或管理任务。可与白名单同时启用，但同一个 QQ/群不能同时写进两边；命中时黑名单优先。'),
+    .description('关闭「仅主人可用」后，名单里的用户/会话不能派活或管理任务。可与白名单同时启用，但同一条目不能同时写进两边；命中时黑名单优先。'),
   blacklist: Schema.array(Schema.string())
     .default(DEFAULT_SETTINGS.blacklist)
-    .title('黑名单 QQ 号 / 群号')
+    .title('黑名单用户 ID / 群 ID')
     .description(
-      '每项一个发消息的 QQ 号，或当前主聊天的群号；也可以在数字前写 qq: 或 group: 明确限定。不要填子任务窗口 ID 或内部房间键。',
+      '每项一个当前平台提供的发送者用户 ID，或当前主聊天的群/会话 ID。可写 user:abc123 明确指发送者，或 group:123456 / 群:123456 明确指群；qq: 旧写法继续兼容。不要填子任务窗口 ID 或内部房间键。',
     ),
   maxRunning: Schema.number()
     .min(1)
@@ -134,14 +140,14 @@ const settingsSchema = Schema.object({
     .step(1)
     .default(DEFAULT_SETTINGS.maxRunning)
     .title('鱼脑容量')
-    .description('整个鱼塘的鱼脑容量：同时最多让几条“大肥鱼”后台子会话开工。排队的和暂停的不算占位；前面的收工才轮到下一个。'),
+    .description('整个鱼塘养几条鱼苗窗口（#1鱼苗、#2鱼苗……），也是最多同时运行多少个后台任务。每条鱼苗一次做一个任务；暂停的任务仍占着自己的鱼苗窗口，排队的等空出来的鱼苗。'),
   maxPerChat: Schema.number()
     .min(1)
     .max(100)
     .step(1)
     .default(DEFAULT_SETTINGS.maxPerChat)
     .title('过载上限')
-    .description('同一个主聊天窗口最多同时让几条后台任务开工；超过这个过载上限就自动排队，等前面结束自己接上。'),
+    .description('同一个主聊天窗口最多同时占用几条鱼苗/几个后台任务；超过这个过载上限就自动排队，等前面结束自己接上。'),
   timeoutMinutes: Schema.number()
     .min(1)
     .max(1440)
@@ -161,8 +167,8 @@ const settingsSchema = Schema.object({
     .description('默认 aurabot-subagent：不带 QQ 人格，带本机命令、文件和联网工具。'),
   reuseSession: Schema.boolean()
     .default(DEFAULT_SETTINGS.reuseSession)
-    .title('沿用干活窗口')
-    .description('同一个会话、同一个发起人优先沿用空闲的干活窗口；暂停中的任务窗口会保留，不会被别的任务借走。'),
+    .title('沿用鱼苗窗口')
+    .description('同一个聊天、同一个发起人优先沿用空闲的鱼苗窗口；关闭后每个任务都新开窗口，并把该鱼苗之前的窗口归档，不保留上下文。'),
   wakeMain: Schema.boolean()
     .default(DEFAULT_SETTINGS.wakeMain)
     .title('结果先回主会话')
@@ -178,10 +184,10 @@ const filterSchema = Schema.intersect([
       if (overlaps.length > 0) {
         const names = overlaps
           .map((key) =>
-            key.startsWith('qq:') ? `QQ ${key.slice(3)}` : `群 ${key.slice(6)}`,
+            key.startsWith('user:') ? `用户 ${key.slice(5)}` : `群/会话 ${key.slice(6)}`,
           )
           .join('、')
-        throw Error(`白名单和黑名单不能录入相同的 QQ/群：${names}。黑名单优先，请从其中一边删掉。`)
+        throw Error(`白名单和黑名单不能录入相同的用户/会话：${names}。黑名单优先，请从其中一边删掉。`)
       }
       return value
     },
@@ -193,16 +199,17 @@ export const config = filterSchema
 
 const WORKSPACE_TITLE = '干湿分离 · 后台活'
 const BACKGROUND_RULE = `## 干湿分离 · 后台任务
-- 聊天归聊天，干活归干活。当前工具列表里有 \`aura-tool-dry_task\` 时，凡是需要把耗时、多步、会耽误当前聊天的工作交给后台独立子会话，一律调用 \`aura-tool-dry_task\` 的 \`start\`；不要调用 \`aura-tool-task\`、其它委派/子智能体工具，也不要自己另开会话或等待任务完成。
-- 名额够时 \`start\` 会立刻开跑。调用 \`start\` 或 \`replace\` 时一并传 \`brief\`：用 1～2 句人话写给用户看，只讲要做什么和关键对象/文件，不要贴完整任务书、验收标准或内部命令。\`start\` 成功后，**必须立刻用当前人格、像平时聊天一样自然告诉用户后台开始做什么（带上编号），通常 1～2 句，不能只回“已接单”**；不要把工具返回的任务书、JSON 或内部截断字样原样发给用户。然后继续当前聊天，不要等待或轮询。
-- 如果全局或本会话并发已满，\`start\` 会把新任务自动排进队列并返回排队结果。此时要自然告诉用户：现在先忙的是哪个任务，新任务已排上队、编号多少，等前面的结束会自动开始，不用用户再喊；同样用一两句人话，不要干巴巴只回“好的/排队了”，不要贴内部任务书，也不要假装已经开始。
-- 主聊天会看到「干湿分离 · 本会话后台任务」清单，里面有编号、状态（执行中/排队中/已暂停）、任务名和发起人 QQ。用户用编号或模糊名字说「停 / 别做了 / 暂停 / 继续」时，按清单判断是哪一条，直接调用 \`aura-tool-dry_task\` 的 \`cancel / pause / resume\`；\`ref\` 传编号或任务名里的关键词即可，不要要求用户说固定指令或全名，也不要说不知道有哪些后台任务。排队中的任务也可以用 \`cancel\` 取消，不能 \`pause\`。
-- 用户只是**追加/并行**请求（例如“再来一首光年之外”，旧任务还要继续）时，用 \`start\`：名额够就新开，名额不够就排队，不要取消旧任务。
+- 聊天归聊天，干活归干活。当前工具列表里有 \`aura-tool-dry_task\` 时，凡是需要把耗时、多步、会耽误当前聊天的工作交给后台，一律调用 \`aura-tool-dry_task\` 的 \`start\`；不要调用 \`aura-tool-task\`、其它委派/子智能体工具，也不要自己另开会话或等待任务完成。后台按「鱼脑容量」固定养着一塘鱼苗（#1鱼苗、#2鱼苗……），不会无限新开子会话窗口。
+- 调用 \`start\` 或 \`replace\` 时一并传 \`brief\`：用 1～2 句人话写给用户看，只讲要做什么和关键对象/文件，不要贴完整任务书、验收标准或内部命令。\`start\` 成功后，**必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给了鱼塘几号鱼苗、要做什么，通常 1～2 句，不能只回“已接单”“好的”**；不要提内部任务流水号，不要把工具返回的任务书、JSON 或内部截断字样原样发给用户。然后继续当前聊天，不要等待或轮询。
+- 鱼塘满了时，\`start\` 会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，要自然告诉用户鱼塘满了、这条先排在几号鱼苗后面、等它空出来会自动接上；如果用户想马上开始，可以问要不要加一条鱼苗。若当前聊天在鱼塘里没有鱼苗、鱼塘都被别的主聊天占用，必须停下来问用户：等鱼苗空出来、加一条鱼苗（调大鱼脑容量），还是临时丢给小虾米。不要擅自选择，也不要只回“好的/排队了”，不要假装已经开始。
+- 只有用户明确同意后，才用 \`add_fish\` 加一条鱼苗，或用 \`shrimp\` 把一条排队任务交给临时小虾米。\`add_fish\` 和 \`shrimp\` 只有主人能用；小虾米每次使用都要重新征得用户同意，同一时间只有一个小虾米。加完鱼苗后不要再次调用 \`start\` 重复派同一条任务。
+- 主聊天会看到「干湿分离 · 本会话后台任务」清单，里面有鱼苗名或排队状态、状态（执行中/排队中/已暂停）、任务名和发起人（平台 + 用户，不一定是 QQ）。用户用鱼苗名、编号或模糊名字说「停 / 别做了 / 暂停 / 继续」时，按清单判断是哪一条，直接调用 \`aura-tool-dry_task\` 的 \`cancel / pause / resume\`；\`ref\` 传鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词即可，不要要求用户说固定指令或全名，也不要说不知道有哪些后台任务。排队中的任务也可以用 \`cancel\` 取消，不能 \`pause\`。
+- 用户只是**追加/并行**请求（例如“再来一首光年之外”，旧任务还要继续）时，用 \`start\`：有空鱼苗就新开，没有就排队，不要取消旧任务。
 - 用户**改口替换**（例如“算了，还是唱光年之外吧”“别弄这个了，换那个”）时，用 \`replace\`（旧的 ref、新的 task 和新的 brief 一起传），它会在一次操作里停掉旧任务并开始/排队新任务；不要在旧任务仍然跑着时只 \`start\` 新任务。无法确定要替换哪一个旧任务时先问清楚；只有用户明确说旧的全都不要了才传 \`all=true\`。
 - 用户取消时，把正在跑和排队中的相关任务一起处理。比如“算了，后面不再唱了”“都别做了”，要取消对应的运行中和排队任务；只有用户明确说全停/都停时才传 \`all=true\`。用户说“继续”时恢复对应暂停任务，不要开始新任务。
 - 收到「干湿分离 · 后台任务结果」时，把它当作已经结束的后台结果，用当前人格、聊天口吻概括告诉用户即可（通常 1～3 句，只讲结果和重要信息），不要再次派同一个任务，也不要原样贴出任务书、JSON 或内部截断字样。
 - 如果当前工具列表里没有 \`aura-tool-dry_task\`，不要尝试派后台，也不要用其它工具冒充已派发。
-- 如果调用 \`aura-tool-dry_task\` 得到 unknown tool 或“工具暂时不可用”，不要假装派发成功，也不要换用其它工具或反复用 load_tools 试。这是聊天框架这一轮没把工具接上，不是任务判断或人数满了。不要只说“再发一次就能接单”；直接用当前人格如实说明这次没接上，并给出兜底：请对方发送 \`/dry 具体任务\`（把原任务填进去）来派活；要查、停、暂停或继续时可用 \`/dry-status\`、\`/dry-stop\` 等指令。不要编造任务已开始，也不要让用户反复重发同一句话。`
+- 如果调用 \`aura-tool-dry_task\` 得到 unknown tool 或“工具暂时不可用”，不要假装派发成功，也不要换用其它工具或反复用 load_tools 试。这是聊天框架这一轮没把工具接上，不是任务判断或鱼塘满了。不要只说“再发一次就能接单”；直接用当前人格如实说明这次没接上，并给出兜底：请对方发送 \`/dry 具体任务\`（把原任务填进去）来派活；要查、停、暂停或继续时可用 \`/dry-status\`、\`/dry-stop\` 等指令。不要编造任务已开始，也不要让用户反复重发同一句话。`
 
 function errorText(error) {
   return String(error?.message || error || '未知错误')
@@ -220,18 +227,22 @@ function plainTarget(target) {
   return { platform: target.platform, botId: target.botId, type: target.type, id: target.id }
 }
 
+function taskVoice(task) {
+  const worker = taskWorkerPhrase(task) || '排队任务'
+  const brief = task?.brief || summarizeBrief(task?.instruction)
+  return `${worker}（${brief}）`
+}
+
 function listNames(rows) {
-  return rows
-    .slice(0, 6)
-    .map((task) => `#${task.id}（${taskName(task, 22)}）`)
-    .join('、')
+  return rows.slice(0, 6).map((task) => taskVoice(task)).join('、')
 }
 
 export function apply(ctx) {
   const dataFile = ctx.dataDir('state.json')
   const tasks = new Map()
   const live = new Map()
-  const reuseSessions = new Map()
+  const workers = new Map()
+  const recentInbound = new Map()
   const startBriefings = new Map()
   let nextId = 1
   let disposed = false
@@ -239,6 +250,25 @@ export function apply(ctx) {
   const nativeDryContexts = new Map()
 
   const alive = () => !disposed && (!ctx.scope || ctx.scope.isActive !== false)
+
+  // Track the last real user message per room/sender. It proves that the
+  // question about adding a fish fry or using 小虾米 was answered in a later
+  // turn instead of the model deciding on the user's behalf in the same turn.
+  ctx.on('message', (session) => {
+    try {
+      const target = session?.target
+      const user = String(session?.userId || '').trim()
+      if (!target || !user) return
+      const key = `${roomKey(target)}|${user}`
+      recentInbound.set(key, Date.now())
+      if (recentInbound.size > 512) {
+        const oldest = [...recentInbound.entries()].sort((a, b) => a[1] - b[1])[0]
+        if (oldest) recentInbound.delete(oldest[0])
+      }
+    } catch {
+      // A synthetic event may not expose a target/user.
+    }
+  })
 
   function settingsFor(target) {
     let raw
@@ -328,7 +358,9 @@ export function apply(ctx) {
     const active =
       mode === 'queued'
         ? queueStatus(task).active.slice(0, 3).map((item) => ({
-            id: item.id,
+            worker: item.worker,
+            workerKind: item.workerKind,
+            brief: item.brief,
             instruction: item.instruction,
           }))
         : []
@@ -378,7 +410,7 @@ export function apply(ctx) {
         )
         if (missed.length) {
           appended += `\n原来的 ${missed
-            .map((old) => `#${old.id}（${old.brief || summarizeBrief(old.instruction)}）`)
+            .map((old) => `${taskWorkerLabel(old) || '任务'}（${old.brief || summarizeBrief(old.instruction)}）`)
             .join('、')} 已经停掉了。`
         }
       }
@@ -389,11 +421,14 @@ export function apply(ctx) {
         if (!coversTask) appended += `\n${brief}${end}`
         if (!replyShowsQueued(said + appended)) {
           const busy = (item.active || [])
-            .map((old) => `#${old.id}（${old.brief || summarizeBrief(old.instruction)}）`)
+            .map((old) => `${taskWorkerLabel(old) || '任务'}（${old.brief || summarizeBrief(old.instruction)}）`)
             .join('、')
           appended += busy
             ? `\n这个先排着，等 ${busy} 忙完就自动接着做。`
             : '\n这个先排着，等前面的忙完就自动接着做。'
+          if (!roomFishTasks(item.task.room, item.task.id).length && item.task.state === 'queued') {
+            appended += '\n鱼塘现在满了；要马上开始的话，可以加一条鱼苗，或者（只有主人同意时）临时用小虾米。'
+          }
         }
       } else if (!coversTask) {
         appended += `\n${brief}${end}`
@@ -420,22 +455,13 @@ export function apply(ctx) {
     }
   }
 
-  function rememberSession(key, entry) {
-    reuseSessions.set(key, { ...entry, updatedAt: Date.now() })
-    if (reuseSessions.size <= 200) return
-    const oldest = [...reuseSessions.entries()].sort(
-      (a, b) => Number(a[1].updatedAt) - Number(b[1].updatedAt),
-    )[0]
-    if (oldest) reuseSessions.delete(oldest[0])
-  }
-
   function persist() {
     pruneTasks()
     const state = {
-      version: 2,
+      version: 3,
       nextId,
       tasks: [...tasks.values()],
-      reuseSessions: Object.fromEntries(reuseSessions),
+      workers: Object.fromEntries(workers),
     }
     const temp = `${dataFile}.tmp-${randomUUID()}`
     try {
@@ -475,6 +501,12 @@ export function apply(ctx) {
             summarizeBrief(row.instruction),
           state: String(row.state || 'interrupted'),
           user: String(row.user || ''),
+          userName: String(row.userName || ''),
+          platform: String(row.platform || row.target?.platform || ''),
+          botId: String(row.botId || row.target?.botId || ''),
+          worker: Number(row.worker) || 0,
+          workerKind: row.workerKind === 'shrimp' || row.shrimp === true ? 'shrimp' : 'fish',
+          askedAt: Number(row.askedAt) || 0,
           authority: Number(row.authority) || 0,
           label: String(row.label || describeTarget(row.target)),
           preset:
@@ -501,16 +533,60 @@ export function apply(ctx) {
     }
     const ids = [...tasks.keys()].map(Number).filter(Number.isFinite)
     nextId = Math.max(Number(state.nextId) || 1, ...ids.map((id) => id + 1), 1)
-    if (state.reuseSessions && typeof state.reuseSessions === 'object') {
-      for (const [key, entry] of Object.entries(state.reuseSessions)) {
+    if (state.workers && typeof state.workers === 'object') {
+      for (const [slot, entry] of Object.entries(state.workers)) {
+        const number = Number(slot)
         if (
           entry &&
           typeof entry === 'object' &&
+          Number.isSafeInteger(number) &&
+          number >= 1 &&
+          number <= 100 &&
           typeof entry.sessionId === 'string' &&
           typeof entry.workdir === 'string'
         ) {
-          rememberSession(key, entry)
+          workers.set(String(number), {
+            ...entry,
+            slot: number,
+            room: String(entry.room || ''),
+            user: String(entry.user || ''),
+            preset: String(entry.preset || DEFAULT_SETTINGS.preset),
+          })
         }
+      }
+    }
+    // Old paused tasks predate the fish-pond slots. Give them a slot and adopt
+    // their existing window when it is still the only one for that slot.
+    for (const task of tasks.values()) {
+      if (!isOpenTask(task)) continue
+      if (task.state === 'queued') {
+        task.worker = 0
+        task.workerKind = 'fish'
+        continue
+      }
+      if (task.workerKind === 'shrimp') continue
+      const cfg = settingsFor(task.target)
+      const occupied = usedFishSlots(task.id)
+      if (
+        !task.worker ||
+        task.worker > cfg.maxRunning ||
+        occupied.has(Number(task.worker))
+      ) {
+        const slot = chooseFishSlot(task, cfg)
+        if (slot) task.worker = slot
+      }
+      const entry = task.worker ? workers.get(String(task.worker)) : null
+      if (task.sessionId && !entry?.sessionId && task.workdir) {
+        workers.set(String(task.worker), {
+          slot: Number(task.worker),
+          sessionId: task.sessionId,
+          workspaceId: task.workspaceId || '',
+          preset: task.preset,
+          workdir: task.workdir,
+          room: task.room,
+          user: task.user,
+          updatedAt: Date.now(),
+        })
       }
     }
     if (interrupted || tasks.size > 100) persist()
@@ -569,9 +645,12 @@ export function apply(ctx) {
     task.finishedAt = Date.now()
     task.result = state === 'completed' ? detail : ''
     task.detail = detail
+    if (task.workerKind === 'shrimp' && state !== 'paused' && task.sessionId) {
+      void archiveSession(task.sessionId)
+    }
     persist()
     ctx.logger.info(`干湿分离：任务 #${task.id} 结束（${state}）`)
-    const started = advance ? pumpQueue() : []
+    const started = advance ? pumpQueue(task.room) : []
     if (notify && alive()) {
       void announce(task, run, started).catch((error) => {
         ctx.logger.warn(`干湿分离：任务 #${task.id} 结果回传失败：${errorText(error)}`)
@@ -614,11 +693,16 @@ export function apply(ctx) {
     const continued = queueStarted.filter((item) => item.room === task.room)
     return [
       '【干湿分离 · 后台任务结果】这是你之前派出去的后台独立子会话已经结束的工作，不是用户发来的新指令。',
-      JSON.stringify({ id: `#${task.id}`, status: note.status, task: note.goal, result: note.result }),
+      JSON.stringify({
+        worker: note.worker || '后台任务',
+        status: note.status,
+        task: note.goal,
+        result: note.result,
+      }),
       ...(continued.length
         ? [
             `队列自动继续：${continued
-              .map((item) => `#${item.id}（${taskName(item, 28)}）`)
+              .map((item) => `${taskWorkerLabel(item) || '后台任务'}（${item.brief || summarizeBrief(item.instruction)}）`)
               .join('、')} 已开始执行。如果和当前回复相关，可以顺带告诉用户。`,
           ]
         : []),
@@ -705,61 +789,117 @@ export function apply(ctx) {
     return workspace
   }
 
-  /** Sessions of open tasks must not be borrowed by a different task. */
-  function reservedSessionIds(exceptTaskId = '') {
-    const reserved = new Set()
-    for (const task of tasks.values()) {
-      if (isOpenTask(task) && task.sessionId && task.id !== exceptTaskId) reserved.add(task.sessionId)
-    }
-    return reserved
+  function openFishTasks(exceptTaskId = '') {
+    return [...tasks.values()].filter(
+      (task) =>
+        isOpenTask(task) &&
+        task.workerKind !== 'shrimp' &&
+        Boolean(task.worker) &&
+        task.id !== exceptTaskId,
+    )
   }
 
-  async function acquireSession(task, cfg, preferredSessionId = '') {
+  function usedFishSlots(exceptTaskId = '') {
+    const used = new Set()
+    for (const task of openFishTasks(exceptTaskId)) {
+      if (task.worker) used.add(Number(task.worker))
+    }
+    return used
+  }
+
+  function freeFishSlots(cfg, exceptTaskId = '') {
+    const used = usedFishSlots(exceptTaskId)
+    const slots = []
+    for (let slot = 1; slot <= Number(cfg.maxRunning || 0); slot++) {
+      if (!used.has(slot)) slots.push(slot)
+    }
+    return slots
+  }
+
+  function roomFishTasks(room, exceptTaskId = '') {
+    return openFishTasks(exceptTaskId).filter((task) => task.room === room)
+  }
+
+  function chooseFishSlot(task, cfg) {
+    const free = freeFishSlots(cfg, task.id)
+    if (!free.length) return 0
+    if (cfg.reuseSession) {
+      for (const slot of free) {
+        const entry = workers.get(String(slot))
+        if (entry && entry.room === task.room && entry.user === task.user) return slot
+      }
+    }
+    return free[0]
+  }
+
+  function assignFishSlot(task, cfg) {
+    if (task.workerKind === 'shrimp') return 0
+    const occupied = usedFishSlots(task.id)
+    if (task.worker && !occupied.has(Number(task.worker))) return Number(task.worker)
+    const slot = chooseFishSlot(task, cfg)
+    task.workerKind = 'fish'
+    task.worker = slot
+    return slot
+  }
+
+  async function archiveSession(sessionId) {
+    if (!sessionId) return
+    try {
+      const registry = hostServices().workspaceRegistry
+      await registry?.archiveSession?.(sessionId, { stopActivity: true })
+    } catch (error) {
+      ctx.logger.debug?.(`干湿分离：旧鱼苗窗口归档失败：${errorText(error)}`)
+    }
+  }
+
+  function trimIdleWorkers(cfg) {
+    const limit = Number(cfg?.maxRunning) || 0
+    if (limit <= 0) return
+    for (const [key, entry] of [...workers.entries()]) {
+      const slot = Number(key)
+      if (slot <= limit) continue
+      const occupied = [...tasks.values()].some(
+        (task) =>
+          isOpenTask(task) &&
+          task.workerKind !== 'shrimp' &&
+          Number(task.worker) === slot,
+      )
+      if (occupied) continue
+      workers.delete(key)
+      if (entry?.sessionId) void archiveSession(entry.sessionId)
+    }
+  }
+
+  function waitAgentIdle(agent, limitMs = 20_000) {
+    if (!agent) return Promise.resolve(false)
+    if (agent.status === 'idle') return Promise.resolve(true)
+    return new Promise((resolve) => {
+      let settled = false
+      let timer = null
+      const done = (value) => {
+        if (settled) return
+        settled = true
+        try {
+          timer?.()
+        } catch {
+          // The timer may already have fired.
+        }
+        resolve(value)
+      }
+      try {
+        timer = ctx.setTimeout(() => done(agent.status === 'idle'), limitMs)
+      } catch {
+        timer = null
+      }
+      Promise.resolve(agent.whenIdle?.())
+        .then(() => done(agent.status === 'idle'))
+        .catch(() => done(false))
+    })
+  }
+
+  async function createWorkerWindow(task, cfg, canonical) {
     const controller = hostServices().sessionController
     if (!controller) throw Error('宿主没有 sessionController，无法打开独立子会话窗口。')
-    const workdir = resolveWorkdir(cfg)
-    mkdirSync(workdir, { recursive: true })
-    const canonical = realpathSync.native(workdir)
-    const key = `${task.room}|${task.user}`
-    const reserved = reservedSessionIds(task.id)
-    const tryIdle = async (sessionId, source) => {
-      try {
-        const found = await controller.resolveAgent(sessionId)
-        if (!found?.error && found?.agent?.status === 'idle') {
-          return {
-            agent: found.agent,
-            sessionId,
-            workdir: canonical,
-            reused: true,
-            source,
-          }
-        }
-      } catch {
-        // An archived or deleted window is replaced below.
-      }
-      return null
-    }
-    if (
-      preferredSessionId &&
-      task.workdir === canonical &&
-      task.preset === cfg.preset &&
-      !reserved.has(preferredSessionId)
-    ) {
-      const preferred = await tryIdle(preferredSessionId, 'preferred')
-      if (preferred) return preferred
-    }
-    if (cfg.reuseSession) {
-      const cached = reuseSessions.get(key)
-      if (
-        cached &&
-        cached.preset === cfg.preset &&
-        cached.workdir === canonical &&
-        !reserved.has(cached.sessionId)
-      ) {
-        const reused = await tryIdle(cached.sessionId, 'cached')
-        if (reused) return reused
-      }
-    }
     const workspace = await ensureWorkspace(canonical)
     const created = await controller.create({
       workspaceId: workspace.id,
@@ -769,15 +909,6 @@ export function apply(ctx) {
     if (!found || found.error || !found.agent) {
       throw Error(`子会话窗口创建了但没能打开：${errorText(found?.error || '未知错误')}`)
     }
-    if (cfg.reuseSession) {
-      rememberSession(key, {
-        sessionId: created.sessionId,
-        workspaceId: workspace.id,
-        preset: cfg.preset,
-        workdir: canonical,
-        taskId: task.id,
-      })
-    }
     return {
       agent: found.agent,
       sessionId: created.sessionId,
@@ -786,6 +917,110 @@ export function apply(ctx) {
       reused: false,
       source: 'created',
     }
+  }
+
+  async function acquireWorkerSession(task, cfg, slot) {
+    const controller = hostServices().sessionController
+    if (!controller) throw Error('宿主没有 sessionController，无法打开独立子会话窗口。')
+    const workdir = resolveWorkdir(cfg)
+    mkdirSync(workdir, { recursive: true })
+    const canonical = realpathSync.native(workdir)
+    const key = String(slot)
+    const existing = workers.get(key)
+    const sameTaskContinuation = Boolean(task.sessionId) && existing?.sessionId === task.sessionId
+    const sameContext =
+      existing &&
+      existing.preset === cfg.preset &&
+      existing.workdir === canonical &&
+      existing.room === task.room &&
+      existing.user === task.user &&
+      (cfg.reuseSession || sameTaskContinuation)
+    if (existing?.sessionId) {
+      if (sameContext) {
+        try {
+          const found = await controller.resolveAgent(existing.sessionId)
+          if (found && !found.error && found.agent) {
+            if (found.agent.status !== 'idle') {
+              try {
+                found.agent.cancel?.({ kind: 'user' })
+              } catch {
+                // The previous task may already be winding down.
+              }
+              await waitAgentIdle(found.agent, 20_000)
+            }
+            if (found.agent.status === 'idle') {
+              return {
+                agent: found.agent,
+                sessionId: existing.sessionId,
+                workspaceId: existing.workspaceId || '',
+                workdir: canonical,
+                reused: true,
+                source: 'worker',
+              }
+            }
+          }
+        } catch {
+          // An archived or deleted window is replaced below.
+        }
+      }
+      await archiveSession(existing.sessionId)
+    }
+    const created = await createWorkerWindow(task, cfg, canonical)
+    workers.set(key, {
+      slot: Number(slot),
+      sessionId: created.sessionId,
+      workspaceId: created.workspaceId,
+      preset: cfg.preset,
+      workdir: canonical,
+      room: task.room,
+      user: task.user,
+      updatedAt: Date.now(),
+    })
+    return created
+  }
+
+  async function acquireShrimpSession(task, cfg) {
+    const controller = hostServices().sessionController
+    if (!controller) throw Error('宿主没有 sessionController，无法打开独立子会话窗口。')
+    const workdir = resolveWorkdir(cfg)
+    mkdirSync(workdir, { recursive: true })
+    const canonical = realpathSync.native(workdir)
+    if (task.sessionId) {
+      try {
+        const found = await controller.resolveAgent(task.sessionId)
+        if (found && !found.error && found.agent) {
+          if (found.agent.status !== 'idle') {
+            try {
+              found.agent.cancel?.({ kind: 'user' })
+            } catch {
+              // Ignore a session that is already stopping.
+            }
+            await waitAgentIdle(found.agent, 20_000)
+          }
+          if (found.agent.status === 'idle') {
+            return {
+              agent: found.agent,
+              sessionId: task.sessionId,
+              workspaceId: task.workspaceId || '',
+              workdir: canonical,
+              reused: true,
+              source: 'shrimp',
+            }
+          }
+        }
+      } catch {
+        // A temporary window may already have been archived.
+      }
+    }
+    const created = await createWorkerWindow(task, cfg, canonical)
+    return created
+  }
+
+  async function acquireSession(task, cfg) {
+    if (task.workerKind === 'shrimp') return acquireShrimpSession(task, cfg)
+    const slot = assignFishSlot(task, cfg)
+    if (!slot) throw Error('鱼塘里没有空闲鱼苗了。')
+    return acquireWorkerSession(task, cfg, slot)
   }
 
   async function readTaskResult(agent, startSeq) {
@@ -826,7 +1061,7 @@ export function apply(ctx) {
       if (!access.allowed) throw Error(access.reason)
       const hostError = missingHost()
       if (hostError) throw Error(hostError)
-      const acquired = await acquireSession(task, cfg, run.preferredSessionId || '')
+      const acquired = await acquireSession(task, cfg)
       if (!alive() || run.done || !isActiveTask(task)) {
         interruptRun(run, true)
         return
@@ -847,8 +1082,8 @@ export function apply(ctx) {
         await controller.rename({
           sessionId: acquired.sessionId,
           title: safeTitle(
-            `干湿分离 · ${task.label} · #${task.id} ${task.instruction}`,
-            `干湿分离 · #${task.id}`,
+            `${taskWorkerLabel(task) || '后台任务'} · ${task.brief || summarizeBrief(task.instruction)}`,
+            taskWorkerLabel(task) || '后台任务',
           ),
         })
       } catch (error) {
@@ -871,7 +1106,7 @@ export function apply(ctx) {
             type: 'text',
             text: workerPrompt(task, acquired.workdir, {
               resumed: run.resumed === true,
-              sameSession: acquired.source === 'preferred',
+              sameSession: acquired.reused === true,
             }),
           },
         ],
@@ -895,8 +1130,32 @@ export function apply(ctx) {
     return [...tasks.values()].filter((task) => task.room === room)
   }
 
+  function sameActor(task, actor) {
+    const taskPlatform = String(task?.target?.platform || task?.platform || '')
+    const actorPlatform = String(actor?.platform || '')
+    return (
+      String(task?.user || '') === String(actor?.user || '') &&
+      (!taskPlatform || !actorPlatform || taskPlatform === actorPlatform)
+    )
+  }
+
   function canManage(task, actor) {
-    return task.user === actor.user || Number(actor.authority) >= 4
+    return sameActor(task, actor) || Number(actor.authority) >= 4
+  }
+
+  function actorFromSession(session) {
+    const target = session?.target
+    return {
+      user: String(session?.userId || ''),
+      userName: String(session?.userName || ''),
+      authority: Number(session?.authority) || 0,
+      platform: String(target?.platform || ''),
+      botId: String(target?.botId || ''),
+      label:
+        session?.channelName && session?.isPrivate !== undefined
+          ? `${session.isPrivate ? '私聊' : '群'} ${session.channelName}`
+          : describeTarget(target),
+    }
   }
 
   function manageableOpenRows(room, actor) {
@@ -915,6 +1174,7 @@ export function apply(ctx) {
   }
 
   function launchTask(task, cfg) {
+    if (task.workerKind !== 'shrimp') assignFishSlot(task, cfg)
     const run = {
       done: false,
       agent: null,
@@ -922,7 +1182,6 @@ export function apply(ctx) {
       cfg,
       accessUser: task.user,
       resumed: false,
-      preferredSessionId: '',
     }
     task.state = 'starting'
     task.finishedAt = 0
@@ -942,22 +1201,33 @@ export function apply(ctx) {
   }
 
   /**
-   * Start queued tasks, oldest first, while both the global and per-chat
-   * limits allow. Called whenever a slot frees or a new queued task is added.
+   * Start queued tasks on free fish-fry slots while both the pond and per-chat
+   * limits allow. The room whose fish just finished goes first so its queued
+   * work gets the freed fish fry.
    */
-  function pumpQueue() {
+  function pumpQueue(preferredRoom = '') {
     if (!alive()) return []
     const queued = [...tasks.values()]
       .filter((task) => task.state === 'queued')
-      .sort((a, b) => Number(a.id) - Number(b.id) || Number(a.createdAt) - Number(b.createdAt))
+      .sort(
+        (a, b) =>
+          Number(a.room === preferredRoom ? 0 : 1) -
+            Number(b.room === preferredRoom ? 0 : 1) ||
+          Number(a.id) - Number(b.id) ||
+          Number(a.createdAt) - Number(b.createdAt),
+      )
     if (!queued.length) return []
+    trimIdleWorkers(settingsFor(queued[0].target))
     const started = []
     for (const task of queued) {
       if (task.state !== 'queued') continue
       const cfg = settingsFor(task.target)
-      const active = activeTasks()
-      if (active.length >= cfg.maxRunning) break
-      if (active.filter((item) => item.room === task.room).length >= cfg.maxPerChat) continue
+      if (activeTasks().filter((item) => item.room === task.room).length >= cfg.maxPerChat) continue
+      if (!freeFishSlots(cfg).length) continue
+      const slot = chooseFishSlot(task, cfg)
+      if (!slot) continue
+      task.workerKind = 'fish'
+      task.worker = slot
       launchTask(task, cfg)
       started.push(task)
     }
@@ -967,12 +1237,13 @@ export function apply(ctx) {
   function startTask(target, actor, cfg, instruction, { priority = false, brief = '' } = {}) {
     const prepared = validateStart(target, actor, cfg, instruction)
     if (!prepared.ok) return prepared
+    trimIdleWorkers(cfg)
     if (!priority) pumpQueue()
     const room = roomKey(target)
-    const active = activeTasks()
-    const canStart =
-      active.length < cfg.maxRunning &&
-      active.filter((task) => task.room === room).length < cfg.maxPerChat
+    const pondFull = freeFishSlots(cfg).length === 0
+    const perChatFull =
+      activeTasks().filter((task) => task.room === room).length >= cfg.maxPerChat
+    const canStart = !pondFull && !perChatFull
     const id = String(nextId++)
     const userBrief =
       String(brief || '')
@@ -983,10 +1254,16 @@ export function apply(ctx) {
       room,
       target: plainTarget(target),
       user: actor.user,
+      userName: actor.userName || '',
+      platform: target.platform,
+      botId: target.botId,
       authority: actor.authority,
       label: actor.label,
       instruction: prepared.goal,
       brief: userBrief,
+      worker: 0,
+      workerKind: 'fish',
+      askedAt: pondFull ? Date.now() : 0,
       state: canStart ? 'starting' : 'queued',
       preset: cfg.preset,
       createdAt: Date.now(),
@@ -1000,29 +1277,39 @@ export function apply(ctx) {
     }
     tasks.set(id, task)
     if (canStart) {
+      task.worker = chooseFishSlot(task, cfg)
       launchTask(task, cfg)
     } else {
       persist()
       rememberActive('排队', task)
     }
-    return { ok: true, id, name: taskName(task), task, queued: !canStart }
+    return {
+      ok: true,
+      id,
+      name: taskName(task),
+      task,
+      queued: !canStart,
+      pondFull,
+      perChatFull,
+      roomFish: roomFishTasks(room, task.id),
+    }
   }
 
   function capacityError(task, cfg) {
     const active = activeTasks()
     if (active.length >= cfg.maxRunning) {
-      return `后台任务已满（${active.length}/${cfg.maxRunning}），等一个结束或停止一个再恢复。`
+      return `鱼塘已经满了（${active.length}/${cfg.maxRunning} 条鱼苗在跑），等一条鱼苗空出来或停止一条再恢复。`
     }
     const inChat = active.filter((item) => item.room === task.room)
     if (inChat.length >= cfg.maxPerChat) {
-      return `这个会话的后台任务已满（${inChat.length}/${cfg.maxPerChat}），等一个结束或停止一个再恢复。`
+      return `这个聊天的鱼苗已经占满了（${inChat.length}/${cfg.maxPerChat}），等一条空出来或停止一条再恢复。`
     }
     return ''
   }
 
   function resumePausedTask(task, cfg, actor) {
     if (task.state !== 'paused') {
-      return { ok: false, message: `任务 #${task.id} 现在不是暂停状态（${task.state}）。` }
+      return { ok: false, message: `${taskVoice(task)}现在不是暂停状态（${task.state}）。` }
     }
     const roomError = capacityError(task, cfg)
     if (roomError) return { ok: false, message: roomError }
@@ -1038,7 +1325,6 @@ export function apply(ctx) {
       cfg,
       accessUser: actor.user,
       resumed: true,
-      preferredSessionId: task.sessionId || '',
     }
     live.set(task.id, run)
     persist()
@@ -1063,7 +1349,7 @@ export function apply(ctx) {
       pumpQueue()
       return {
         ok: true,
-        message: `已暂停：${active.map((task) => `#${task.id}`).join('、')}。要哪个继续，直接说编号或任务名。`,
+        message: `已暂停：${active.map((task) => taskWorkerLabel(task) || taskVoice(task)).join('、')}。要哪个继续，直接说鱼苗名或任务名。`,
         tasks: active,
       }
     }
@@ -1071,15 +1357,15 @@ export function apply(ctx) {
       const found = resolveTaskReference(open, ref)
       if (!found.task) return { ok: false, message: found.error }
       if (found.task.state === 'paused') {
-        return { ok: false, message: `任务 #${found.task.id} 已经暂停了；说“继续 #${found.task.id}”就能恢复。` }
+        return { ok: false, message: `${taskVoice(found.task)}已经暂停了；说“继续${taskWorkerPhrase(found.task)}”就能恢复。` }
       }
       if (found.task.state === 'queued') {
-        return { ok: false, message: `任务 #${found.task.id} 还在排队，没法暂停；要取消就说停掉 #${found.task.id}。` }
+        return { ok: false, message: `${taskVoice(found.task)}还在排队，没法暂停；要取消就说停掉它。` }
       }
       pauseTask(found.task)
       return {
         ok: true,
-        message: `已暂停任务 #${found.task.id}（${taskName(found.task, 32)}）。之后说“继续 #${found.task.id}”或“继续${taskName(found.task, 16)}”就能接着干。`,
+        message: `已暂停${taskVoice(found.task)}。之后说“继续${taskWorkerPhrase(found.task) || '它'}”就能接着干。`,
         tasks: [found.task],
       }
     }
@@ -1087,7 +1373,7 @@ export function apply(ctx) {
       pauseTask(active[0])
       return {
         ok: true,
-        message: `已暂停任务 #${active[0].id}（${taskName(active[0], 32)}）。之后说“继续 #${active[0].id}”或“继续${taskName(active[0], 16)}”就能接着干。`,
+        message: `已暂停${taskVoice(active[0])}。之后说“继续${taskWorkerPhrase(active[0]) || '它'}”就能接着干。`,
         tasks: [active[0]],
       }
     }
@@ -1114,7 +1400,7 @@ export function apply(ctx) {
       pumpQueue()
       return {
         ok: true,
-        message: `已停止：${open.map((task) => `#${task.id}`).join('、')}。`,
+        message: `已停止：${open.map((task) => taskWorkerLabel(task) || taskVoice(task)).join('、')}。`,
         tasks: open,
       }
     }
@@ -1126,7 +1412,7 @@ export function apply(ctx) {
         if (already.task) {
           return {
             ok: false,
-            message: `任务 #${already.task.id} 已经结束了（${already.task.state}），不用再停。`,
+            message: `${taskVoice(already.task)}已经结束了（${already.task.state}），不用再停。`,
           }
         }
         return { ok: false, message: found.error }
@@ -1134,7 +1420,7 @@ export function apply(ctx) {
       cancelTask(found.task)
       return {
         ok: true,
-        message: `已停止任务 #${found.task.id}（${taskName(found.task, 32)}）。`,
+        message: `已停止${taskVoice(found.task)}。`,
         tasks: [found.task],
       }
     }
@@ -1142,7 +1428,7 @@ export function apply(ctx) {
       cancelTask(open[0])
       return {
         ok: true,
-        message: `已停止任务 #${open[0].id}（${taskName(open[0], 32)}）。`,
+        message: `已停止${taskVoice(open[0])}。`,
         tasks: [open[0]],
       }
     }
@@ -1160,12 +1446,12 @@ export function apply(ctx) {
         const queued = manageable.filter((task) => task.state === 'queued')
         const waiting = resolveTaskReference(queued, ref)
         if (waiting.task) {
-          return { ok: false, message: `任务 #${waiting.task.id} 还在排队，等前面结束会自动开始，不用恢复。` }
+          return { ok: false, message: `${taskVoice(waiting.task)}还在排队，等前面空出鱼苗会自动开始，不用恢复。` }
         }
         const active = manageable.filter(isActiveTask)
         const found = resolveTaskReference(active, ref)
         if (found.task) {
-          return { ok: false, message: `任务 #${found.task.id} 正在跑，不用恢复。` }
+          return { ok: false, message: `${taskVoice(found.task)}正在跑，不用恢复。` }
         }
       }
       return { ok: false, message: '这个会话现在没有暂停中的后台任务。' }
@@ -1176,12 +1462,12 @@ export function apply(ctx) {
         const queued = manageable.filter((task) => task.state === 'queued')
         const waiting = resolveTaskReference(queued, ref)
         if (waiting.task) {
-          return { ok: false, message: `任务 #${waiting.task.id} 还在排队，等前面结束会自动开始，不用恢复。` }
+          return { ok: false, message: `${taskVoice(waiting.task)}还在排队，等前面空出鱼苗会自动开始，不用恢复。` }
         }
         const active = manageable.filter(isActiveTask)
         const running = resolveTaskReference(active, ref)
         if (running.task) {
-          return { ok: false, message: `任务 #${running.task.id} 正在跑，不用恢复。` }
+          return { ok: false, message: `${taskVoice(running.task)}正在跑，不用恢复。` }
         }
         return { ok: false, message: found.error }
       }
@@ -1189,7 +1475,7 @@ export function apply(ctx) {
       if (!resumed.ok) return resumed
       return {
         ok: true,
-        message: `已恢复任务 #${found.task.id}（${taskName(found.task, 32)}），又回到后台继续干了。`,
+        message: `已恢复${taskVoice(found.task)}，又回到后台继续干了。`,
         tasks: [found.task],
       }
     }
@@ -1199,7 +1485,7 @@ export function apply(ctx) {
       if (!resumed.ok) return resumed
       return {
         ok: true,
-        message: `已恢复任务 #${target.id}（${taskName(target, 32)}），又回到后台继续干了。`,
+        message: `已恢复${taskVoice(target)}，又回到后台继续干了。`,
         tasks: [target],
       }
     }
@@ -1225,13 +1511,24 @@ export function apply(ctx) {
 
   function queuedStartMessage(task) {
     const { active, position } = queueStatus(task)
+    const cfg = settingsFor(task.target)
+    const roomFish = roomFishTasks(task.room, task.id)
+    const pondFull = freeFishSlots(cfg).length === 0
     const running = active
       .slice(0, 3)
-      .map((item) => `#${item.id}（${item.brief || summarizeBrief(item.instruction)}）`)
+      .map((item) => `${taskWorkerLabel(item) || '正在忙的任务'}（${item.brief || summarizeBrief(item.instruction)}）`)
       .join('、')
     const ahead = position > 1 ? `，前面还有 ${position - 1} 个排队的` : ''
-    const now = running ? `现在先忙 ${running}` : '现在后台名额满了'
-    return `后台上限已满，任务 #${task.id} 已排上队（${task.brief || summarizeBrief(task.instruction)}）${ahead}；${now}。请立刻用当前人格、用一两句人话自然告诉用户：现在先处理什么、新任务已排上队、编号 #${task.id}，前面的结束会自动开始；不要只回“好的”或“排队了”，也不要贴完整任务书，然后继续聊天，不要等待或轮询。`
+    const now = running ? `现在先忙 ${running}` : '现在鱼塘满了'
+    const brief = task.brief || summarizeBrief(task.instruction)
+    if (!pondFull) {
+      return `这个聊天自己的鱼苗都忙着呢，先排着队：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话说清现在先忙什么、这条在排队，前面的结束会自动开始；不要只回“好的”或“排队了”，也不要贴完整任务书，然后继续聊天，不要等待或轮询。`
+    }
+    if (roomFish.length) {
+      const fish = taskWorkerPhrase(roomFish[0])
+      return `鱼塘鱼苗不够用了，这条先排在${fish}后面：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话自然告诉用户：鱼塘满了，这条先排在${fish}后面，等它空出来会自动接上；如果用户想马上开始，可以问要不要加一条鱼苗（只有主人能加）。不要只回“排队了”，不要自己调 add_fish，也不要贴完整任务书，然后继续聊天，不要等待或轮询。`
+    }
+    return `鱼塘的 ${cfg.maxRunning} 条鱼苗都被别的主聊天占用了，当前聊天在鱼塘里没有鱼苗可用，这条先排队：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话告诉用户现在鱼塘满了，并询问用户怎么选：等鱼苗空出来、加一条鱼苗（调大鱼脑容量，只有主人能加），还是临时丢给小虾米（临时窗口，每次使用都要主人确认）。不要只回“排队了”，不要自己调 add_fish 或 shrimp，也不要贴完整任务书；问完就继续聊天，不要等待或轮询。`
   }
 
   function performReplace(actor, target, cfg, ref, all, instruction, brief = '') {
@@ -1287,27 +1584,39 @@ export function apply(ctx) {
     )
     const overlaps = filterOverlapKeys(cfg)
     const duplicateText = overlaps
-      .map((key) => (key.startsWith('qq:') ? `QQ ${key.slice(3)}` : `群 ${key.slice(6)}`))
+      .map((key) => (key.startsWith('user:') ? `用户 ${key.slice(5)}` : `群/会话 ${key.slice(6)}`))
       .join('、')
+    const sender = taskUserLabel({
+      target: session.target,
+      platform: session.target?.platform,
+      user: String(session.userId || ''),
+      userName: String(session.userName || ''),
+    })
+    const paused = [...tasks.values()].filter((task) => task.state === 'paused').length
+    const queued = [...tasks.values()].filter((task) => task.state === 'queued').length
+    const shrimp = [...tasks.values()].filter(
+      (task) => isOpenTask(task) && task.workerKind === 'shrimp',
+    ).length
     return [
       '干湿分离自检',
-      `发送者 QQ：${session.userId || '未知'}`,
+      `发送者：${sender}`,
       `白名单开关：${cfg.whitelistEnabled ? '开' : '关'}${cfg.whitelistEnabled ? `（${cfg.whitelist.length} 项）` : ''}`,
       `黑名单开关：${cfg.blacklistEnabled ? '开' : '关'}${cfg.blacklistEnabled ? `（${cfg.blacklist.length} 项）` : ''}`,
       overlaps.length
         ? `名单重复：${duplicateText}（黑名单优先，请从其中一边删掉）`
         : '筛选配置：正常',
       `仅主人可用：${cfg.ownerOnly ? '是' : '否'}（发送者权限等级 ${Number(session.authority) || 0}）`,
-      access.allowed ? '当前 QQ / 群：允许使用' : `当前 QQ / 群：不允许（${access.reason}）`,
-      `并发：全局 ${cfg.maxRunning}，单会话 ${cfg.maxPerChat}`,
+      access.allowed ? '当前用户 / 会话：允许使用' : `当前用户 / 会话：不允许（${access.reason}）`,
+      `鱼塘：${cfg.maxRunning} 条鱼苗，${usedFishSlots().size} 条占用，${freeFishSlots(cfg).length} 条空闲；小虾米 ${shrimp ? '使用中' : '空闲'}`,
+      `单聊天上限：${cfg.maxPerChat} 条鱼苗`,
       `超时：${cfg.timeoutMinutes} 分钟`,
       `干活目录：${cfg.workdir ? '已配置（在插件面板里查看）' : '未设置（当前运行用户主目录）'}`,
       `Preset：${cfg.preset}`,
-      `沿用窗口：${cfg.reuseSession ? '是' : '否'}`,
+      `沿用鱼苗窗口：${cfg.reuseSession ? '是' : '否'}`,
       `结果先回主会话：${cfg.wakeMain ? '是' : '否'}`,
       `host sessionController：${sessionController ? '可用' : '缺失'}`,
       `host workspaceRegistry：${workspaceRegistry ? '可用' : '缺失'}`,
-      `当前记录：${tasks.size} 条，运行中 ${activeTasks().length} 条，暂停 ${[...tasks.values()].filter((task) => task.state === 'paused').length} 条，排队 ${[...tasks.values()].filter((task) => task.state === 'queued').length} 条`,
+      `当前记录：${tasks.size} 条，运行中 ${activeTasks().length} 条，暂停 ${paused} 条，排队 ${queued} 条`,
     ].join('\n')
   }
 
@@ -1342,21 +1651,19 @@ export function apply(ctx) {
       if (blocked) return session.send(blocked)
       const result = startTask(
         session.target,
-        {
-          user: String(session.userId || ''),
-          authority: Number(session.authority) || 0,
-          label: session.channelName
-            ? `${session.isPrivate ? '私聊' : '群'} ${session.channelName}`
-            : describeTarget(session.target),
-        },
+        actorFromSession(session),
         cfg,
         task,
       )
       if (!result.ok) return session.send(result.message)
+      if (!result.queued) return session.send(startedReply(result.task))
+      const reason = result.pondFull ? 'pond' : 'perchat'
       return session.send(
-        result.queued
-          ? queuedReply(result.task, queueStatus(result.task))
-          : startedReply(result.task),
+        queuedReply(result.task, {
+          ...queueStatus(result.task),
+          reason,
+          roomFish: result.roomFish || [],
+        }),
       )
     })
 
@@ -1374,15 +1681,12 @@ export function apply(ctx) {
   ctx.command('dry-stop [ref:text]')
     .alias('干湿停止')
     .description('停止本会话的一条或全部干湿分离任务（含排队中的任务）')
-    .usage('可以说编号或任务名片段；不带参数时停止本会话你有权管理的全部任务。')
+    .usage('可以说鱼苗名（如 1号鱼苗）或任务名片段；不带参数时停止本会话你有权管理的全部任务。')
     .authority(1)
     .action(async ({ session }, ref) => {
       const { blocked } = checkedAccess(session)
       if (blocked) return session.send(blocked)
-      const actor = {
-        user: String(session.userId || ''),
-        authority: Number(session.authority) || 0,
-      }
+      const actor = actorFromSession(session)
       const result = performCancel(actor, roomKey(session.target), ref, !String(ref || '').trim())
       return session.send(result.message)
     })
@@ -1390,15 +1694,12 @@ export function apply(ctx) {
   ctx.command('dry-pause [ref:text]')
     .alias('干湿暂停')
     .description('暂停本会话的一条或全部正在运行的任务')
-    .usage('可以说编号或任务名片段；不带参数时暂停本会话你有权管理的全部运行中任务。')
+    .usage('可以说鱼苗名（如 1号鱼苗）或任务名片段；不带参数时暂停本会话你有权管理的全部运行中任务。')
     .authority(1)
     .action(async ({ session }, ref) => {
       const { blocked } = checkedAccess(session)
       if (blocked) return session.send(blocked)
-      const actor = {
-        user: String(session.userId || ''),
-        authority: Number(session.authority) || 0,
-      }
+      const actor = actorFromSession(session)
       const result = performPause(actor, roomKey(session.target), ref, !String(ref || '').trim())
       return session.send(result.message)
     })
@@ -1406,15 +1707,12 @@ export function apply(ctx) {
   ctx.command('dry-resume [ref:text]')
     .alias('干湿继续')
     .description('继续一个已暂停的干湿分离任务')
-    .usage('可以说编号或任务名片段；只有一个暂停任务时可以不带参数。')
+    .usage('可以说鱼苗名（如 1号鱼苗）或任务名片段；只有一个暂停任务时可以不带参数。')
     .authority(1)
     .action(async ({ session }, ref) => {
       const { cfg, blocked } = checkedAccess(session)
       if (blocked) return session.send(blocked)
-      const actor = {
-        user: String(session.userId || ''),
-        authority: Number(session.authority) || 0,
-      }
+      const actor = actorFromSession(session)
       const result = performResume(actor, roomKey(session.target), ref, cfg)
       return session.send(result.message)
     })
@@ -1439,7 +1737,10 @@ export function apply(ctx) {
     const current = settingsFor(target)
     const actor = {
       user,
+      userName: String(context.userName || ''),
       authority: Number(context.authority) || 0,
+      platform: String(target.platform || ''),
+      botId: String(target.botId || ''),
       label: describeTarget(target),
     }
     const access = pluginAccess(current, actor.user, target, actor.authority)
@@ -1456,15 +1757,19 @@ export function apply(ctx) {
           id: started.id,
           name: started.task.brief,
           queued: true,
+          worker: '',
           message: queuedStartMessage(started.task),
         }
       }
+      const worker = taskWorkerLabel(started.task)
+      const phrase = taskWorkerPhrase(started.task)
       return {
         ok: true,
         id: started.id,
         name: started.task.brief,
         queued: false,
-        message: `后台任务 #${started.id} 已接单。给用户看的简述：${started.task.brief}。请立刻用当前人格、像平时聊天一样自然告诉用户（1～2 句，带上编号 #${started.id}），只讲要做什么和关键对象，不要贴完整任务书、验收标准或工具 JSON；然后继续当前聊天，不要等待或轮询。`,
+        worker,
+        message: `已经派给${phrase}了。给用户看的简述：${started.task.brief}。请立刻用当前人格、像平时聊天一样自然告诉用户（1～2 句，带上“${phrase}”），只讲要做什么和关键对象，不要提内部任务流水号，不要贴完整任务书、验收标准或工具 JSON；然后继续当前聊天，不要等待或轮询。`,
       }
     }
     if (action === 'status') {
@@ -1481,7 +1786,7 @@ export function apply(ctx) {
       if (!result.ok) return result
       queueStartBriefing(result.task, result.queued ? 'queued' : 'started', result.replaced)
       const stopped = result.replaced
-        .map((item) => `#${item.id}（${item.brief || summarizeBrief(item.instruction)}）`)
+        .map((item) => `${taskWorkerLabel(item) || '旧任务'}（${item.brief || summarizeBrief(item.instruction)}）`)
         .join('、')
       if (result.queued) {
         return {
@@ -1489,15 +1794,103 @@ export function apply(ctx) {
           id: result.id,
           name: result.task.brief,
           queued: true,
+          worker: '',
           message: `已停止旧任务：${stopped}。${queuedStartMessage(result.task)}`,
         }
       }
+      const worker = taskWorkerLabel(result.task)
+      const phrase = taskWorkerPhrase(result.task)
       return {
         ok: true,
         id: result.id,
         name: result.task.brief,
         queued: false,
-        message: `已停止旧任务：${stopped}。后台任务 #${result.id} 已接单。给用户看的简述：${result.task.brief}。请立刻用当前人格、用一两句人话自然告诉用户旧任务已停、新任务在做什么（带上编号 #${result.id}），不要贴完整任务书，也不要只回“好的”；然后继续当前聊天，不要等待或轮询。`,
+        worker,
+        message: `已停止旧任务：${stopped}。新任务派给${phrase}了。给用户看的简述：${result.task.brief}。请立刻用当前人格、用一两句人话自然告诉用户旧任务已停、新任务在做啥（带上“${phrase}”），不要提内部任务流水号，不要贴完整任务书，也不要只回“好的”；然后继续当前聊天，不要等待或轮询。`,
+      }
+    }
+    if (action === 'add_fish') {
+      if (actor.authority < 5) {
+        return { ok: false, message: '加鱼苗会调大整个插件的鱼脑容量，只有 Aurabot 主人能操作。' }
+      }
+      const queued = allRows(room).filter((task) => task.state === 'queued')
+      const askedAt = queued.reduce((latest, task) => Math.max(latest, Number(task.askedAt) || 0), 0)
+      const lastUserAt = recentInbound.get(`${room}|${actor.user}`) || 0
+      if (askedAt && lastUserAt <= askedAt) {
+        return {
+          ok: false,
+          message: '加鱼苗之前要先用当前人格问用户，等用户明确同意后再调用 add_fish；不要替用户决定。',
+        }
+      }
+      if (current.maxRunning >= 100) {
+        return { ok: false, message: '鱼塘已经满 100 条鱼苗了，不能再加。' }
+      }
+      try {
+        ctx.updateConfig({ maxRunning: current.maxRunning + 1 })
+      } catch (error) {
+        return { ok: false, message: `调大鱼脑容量失败：${errorText(error)}` }
+      }
+      const after = settingsFor(target).maxRunning
+      if (after <= current.maxRunning) {
+        return {
+          ok: false,
+          message: '鱼脑容量没有生效，可能是当前机器人单独覆盖了配置；请让主人到插件面板手动调大「鱼脑容量」。',
+        }
+      }
+      const started = pumpQueue(room)
+      const mine = started.filter((task) => task.room === room)
+      const extra = mine.length
+        ? `刚才排队的任务已经交给${mine
+            .map((task) => taskWorkerPhrase(task))
+            .join('、')}了。`
+        : '排队的任务会按顺序接上。'
+      return {
+        ok: true,
+        message: `鱼塘已经加到 ${after} 条鱼苗了。${extra}请用当前人格自然告诉用户鱼塘扩了、现在怎么安排，然后继续聊天。`,
+      }
+    }
+    if (action === 'shrimp') {
+      if (actor.authority < 5) {
+        return { ok: false, message: '临时小虾米只有 Aurabot 主人能批准使用。' }
+      }
+      const queued = allRows(room).filter((task) => task.state === 'queued')
+      const found = ref
+        ? resolveTaskReference(queued, ref)
+        : queued.length === 1
+          ? { task: queued[0] }
+          : { task: null, error: queued.length ? '现在有几条任务在排队，要丢哪一条给小虾米？请说鱼苗名或任务名里的关键词。' : '当前没有排队的任务可以交给小虾米。' }
+      if (!found.task) return { ok: false, message: found.error || '没有找到要交给小虾米的排队任务。' }
+      const task = found.task
+      const busyShrimp = [...tasks.values()].find(
+        (item) => isOpenTask(item) && item.workerKind === 'shrimp' && item.id !== task.id,
+      )
+      if (busyShrimp) return { ok: false, message: '小虾米正在忙别的任务；等它空出来或者先停掉它。' }
+      if (freeFishSlots(current).length > 0) {
+        return { ok: false, message: '鱼塘现在还有空鱼苗，让排队的任务自己接上就行，不用小虾米。' }
+      }
+      if (roomFishTasks(room, task.id).length > 0) {
+        return {
+          ok: false,
+          message: '当前聊天自己的鱼苗还在忙，先让排队的任务等它空出来；小虾米只在鱼塘全被别的主聊天占用时使用。',
+        }
+      }
+      const lastUserAt = recentInbound.get(`${room}|${actor.user}`) || 0
+      if (!task.askedAt || lastUserAt <= task.askedAt) {
+        task.askedAt = Date.now()
+        persist()
+        return {
+          ok: false,
+          message: '小虾米每次使用都要先征得用户同意。请用当前人格问用户要不要把这条任务临时丢给小虾米，等用户明确同意后再调用 shrimp；不要自己决定。',
+        }
+      }
+      task.workerKind = 'shrimp'
+      task.worker = 0
+      const cfg = settingsFor(target)
+      launchTask(task, cfg)
+      return {
+        ok: true,
+        worker: '小虾米',
+        message: `已经把这条排队任务交给临时小虾米了：${task.brief || summarizeBrief(task.instruction)}。请用当前人格用一两句话告诉用户这次动用了小虾米，结果回来会再说，然后继续聊天。`,
       }
     }
     if (action === 'pause') {
@@ -1518,7 +1911,10 @@ export function apply(ctx) {
         ? { ...result, message: `${result.message}\n请用当前人格自然告诉用户。` }
         : result
     }
-    return { ok: false, message: 'action 只能是 start、status、pause、resume、cancel 或 replace。' }
+    return {
+      ok: false,
+      message: 'action 只能是 start、status、pause、resume、cancel、replace、add_fish 或 shrimp。',
+    }
   }
 
   /**
@@ -1648,141 +2044,34 @@ export function apply(ctx) {
           removeNativeDryTool(sid)
           return []
         }
-        if (ensureNativeDryTool(where, { target, user, authority })) return []
+        if (
+          ensureNativeDryTool(where, {
+            target,
+            user,
+            userName: String(session.userName || ''),
+            authority,
+          })
+        )
+          return []
       } else if (!allowed) {
         return []
       }
       return [
         {
           name: 'dry_task',
-          summary: '把耗时任务交给后台独立子会话，并发满会自动排队，可暂停/继续/停止/替换',
+          summary: '把耗时任务交给鱼塘里的后台鱼苗执行，满员自动排队；可暂停、继续、停止、替换，也可经用户同意加鱼苗或用小虾米',
           always: true,
           description: DRY_TOOL_DESCRIPTION,
-          properties: {
-            action: {
-              type: 'string',
-              enum: ['start', 'status', 'pause', 'resume', 'cancel', 'replace'],
-              description: 'start 派活/排队，status 查任务，pause 暂停，resume 继续，cancel 停止，replace 停掉旧任务并开新任务。',
-            },
-            task: {
-              type: 'string',
-              description: 'action=start 或 replace 时要做的具体任务、必要材料和验收标准；最多 6000 字。',
-            },
-            brief: {
-              type: 'string',
-              description:
-                'action=start 或 replace 时给用户看的 1～2 句人话简述：要做什么、对什么对象或文件。只写目标和关键动作，不要贴完整任务书、验收标准或内部命令。',
-            },
-            ref: {
-              type: 'string',
-              description:
-                'action=pause/resume/cancel/replace 时要操作的任务：编号（如 3、#3）或任务名里的关键词（可模糊，例如“蓝鲸”）。',
-            },
-            all: {
-              type: 'boolean',
-              description: 'action=pause、cancel 或 replace 时为 true 时，对当前会话里你有权管理的全部任务生效；只有用户明确说全部都停/暂停/换掉时才传。',
-            },
-          },
-          required: ['action'],
-          outputSchema: {
-            type: 'object',
-            properties: {
-              ok: { type: 'boolean' },
-              message: { type: 'string' },
-              id: { type: 'string' },
-              name: { type: 'string' },
-              queued: { type: 'boolean' },
-            },
-            required: ['ok', 'message'],
-          },
+          properties: DRY_TOOL_PROPERTIES,
+          required: DRY_TOOL_REQUIRED,
+          outputSchema: DRY_TOOL_OUTPUT_SCHEMA,
           async execute(args = {}) {
-            const current = settingsFor(target)
-            const actor = {
+            return executeDryAction(args || {}, {
+              target,
               user,
+              userName: String(session.userName || ''),
               authority: Number(session.authority) || 0,
-              label: describeTarget(target),
-            }
-            const access = pluginAccess(current, actor.user, target, actor.authority)
-            if (!access.allowed) return { ok: false, message: access.reason }
-            const room = roomKey(target)
-            const action = String(args.action || '')
-            if (action === 'start') {
-              const started = startTask(target, actor, current, args.task, { brief: args.brief })
-              if (!started.ok) return started
-              queueStartBriefing(started.task, started.queued ? 'queued' : 'started')
-              if (started.queued) {
-                return {
-                  ok: true,
-                  id: started.id,
-                  name: started.task.brief,
-                  queued: true,
-                  message: queuedStartMessage(started.task),
-                }
-              }
-              return {
-                ok: true,
-                id: started.id,
-                name: started.task.brief,
-                queued: false,
-                message: `后台任务 #${started.id} 已接单。给用户看的简述：${started.task.brief}。请立刻用当前人格、像平时聊天一样自然告诉用户（1～2 句，带上编号 #${started.id}），只讲要做什么和关键对象，不要贴完整任务书、验收标准或工具 JSON；然后继续当前聊天，不要等待或轮询。`,
-              }
-            }
-            if (action === 'status') {
-              const rows = allRows(room)
-              return {
-                ok: true,
-                message: `${formatStatus(rows)}\n请按这份清单回答，不要编造不存在的任务。`,
-              }
-            }
-            const ref = String(args.ref ?? args.id ?? '').trim()
-            const all = args.all === true
-            if (action === 'replace') {
-              const result = performReplace(actor, target, current, ref, all, args.task, args.brief)
-              if (!result.ok) return result
-              queueStartBriefing(
-                result.task,
-                result.queued ? 'queued' : 'started',
-                result.replaced,
-              )
-              const stopped = result.replaced
-                .map((item) => `#${item.id}（${item.brief || summarizeBrief(item.instruction)}）`)
-                .join('、')
-              if (result.queued) {
-                return {
-                  ok: true,
-                  id: result.id,
-                  name: result.task.brief,
-                  queued: true,
-                  message: `已停止旧任务：${stopped}。${queuedStartMessage(result.task)}`,
-                }
-              }
-              return {
-                ok: true,
-                id: result.id,
-                name: result.task.brief,
-                queued: false,
-                message: `已停止旧任务：${stopped}。后台任务 #${result.id} 已接单。给用户看的简述：${result.task.brief}。请立刻用当前人格、用一两句人话自然告诉用户旧任务已停、新任务在做什么（带上编号 #${result.id}），不要贴完整任务书，也不要只回“好的”；然后继续当前聊天，不要等待或轮询。`,
-              }
-            }
-            if (action === 'pause') {
-              const result = performPause(actor, room, ref, all)
-              return result.ok
-                ? { ...result, message: `${result.message}\n请用当前人格自然告诉用户。` }
-                : result
-            }
-            if (action === 'resume') {
-              const result = performResume(actor, room, ref, current)
-              return result.ok
-                ? { ...result, message: `${result.message}\n请用当前人格自然告诉用户。` }
-                : result
-            }
-            if (action === 'cancel') {
-              const result = performCancel(actor, room, ref, all)
-              return result.ok
-                ? { ...result, message: `${result.message}\n请用当前人格自然告诉用户。` }
-                : result
-            }
-            return { ok: false, message: 'action 只能是 start、status、pause、resume、cancel 或 replace。' }
+            })
           },
         },
       ]

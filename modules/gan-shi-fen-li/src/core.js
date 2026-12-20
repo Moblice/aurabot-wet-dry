@@ -88,29 +88,30 @@ export function normalizeSettings(raw) {
 function parseFilterEntry(entry) {
   let value = String(entry ?? '').trim().replace(/^@/u, '')
   if (!value) return null
-  let kind = 'any'
-  let id = value.replace(/^[#＃]/u, '')
-  const prefixed = /^(qq|user|group|群)\s*[:：]\s*[#＃]?(\d+)$/iu.exec(value)
+  const prefixed = /^(qq|user|group|群)\s*[:：]\s*[#＃]?([^\s:：]+)$/iu.exec(value)
   if (prefixed) {
-    kind = /^(?:group|群)$/iu.test(prefixed[1]) ? 'group' : 'qq'
-    id = prefixed[2]
+    // qq: is kept as a legacy alias for a sender id. Matching is now
+    // platform-neutral because Aurabot adapters expose non-QQ identifiers too.
+    const kind = /^(?:group|群)$/iu.test(prefixed[1]) ? 'group' : 'user'
+    return { kind, id: prefixed[2] }
   }
-  if (!/^\d+$/u.test(id)) return null
-  return { kind, id }
+  const id = value.replace(/^[#＃]/u, '')
+  if (!id || /[\s:：]/u.test(id)) return null
+  return { kind: 'any', id }
 }
 
 function entryTokens(entry) {
   const parsed = parseFilterEntry(entry)
   if (!parsed) return []
   return parsed.kind === 'any'
-    ? [`qq:${parsed.id}`, `group:${parsed.id}`]
+    ? [`user:${parsed.id}`, `group:${parsed.id}`]
     : [`${parsed.kind}:${parsed.id}`]
 }
 
 /**
- * Return canonical QQ/group tokens that appear on both lists. A bare number
- * means both a QQ number and a group number; qq: and group: entries narrow it
- * to one namespace. Validation rejects these overlaps in either switch state.
+ * Return canonical user/group tokens that appear on both lists. A bare entry
+ * means both a sender id and a chat/group id; user: and group: narrow it to one
+ * namespace. Validation rejects these overlaps in either switch state.
  */
 export function filterOverlapKeys(settings) {
   const cfg = settings?.whitelistEnabled !== undefined ? settings : normalizeSettings(settings)
@@ -120,10 +121,11 @@ export function filterOverlapKeys(settings) {
 }
 
 /**
- * A filter entry is a sender QQ number or a group number. It is never a room
- * key, private-window ID, or child-session ID.
- * Accepted forms: 123456, qq:123456, group:123456 (群:123456 is also accepted).
- * Matching a group number requires the current main chat to be that group.
+ * A filter entry is a sender id or a chat/group id produced by the current
+ * platform. It is never a room key, private-window ID, or child-session ID.
+ * Accepted forms: 123456, abc123, user:abc123, group:123456 (群:123456 and
+ * the legacy qq:123456 prefix are also accepted). Matching a group id requires
+ * the current main chat to be that group.
  */
 export function filterEntryMatches(entry, userId, target) {
   const parsed = parseFilterEntry(entry)
@@ -132,7 +134,7 @@ export function filterEntryMatches(entry, userId, target) {
   const sender = String(userId ?? '').trim()
   if (kind !== 'group' && id === sender) return true
   return Boolean(
-    kind !== 'qq' &&
+    kind !== 'user' &&
       target &&
       target.type === 'group' &&
       String(target.id ?? '') === id,
@@ -140,26 +142,27 @@ export function filterEntryMatches(entry, userId, target) {
 }
 
 /**
- * Whitelist / blacklist use sender QQ numbers and group numbers.
+ * Whitelist / blacklist use the sender's platform user id and the current main
+ * chat's platform id.
  * - both switches off: everyone may use the plugin
- * - whitelist on: only listed QQ numbers, or people talking in a listed group
- * - blacklist on: everyone except listed QQ numbers and listed groups
+ * - whitelist on: only listed sender ids, or people talking in a listed group
+ * - blacklist on: everyone except listed sender ids and listed groups
  * - both on: allowed when entries do not overlap; blacklist wins whenever a
  *   blacklist entry matches, even if a whitelist entry also matches
  */
 export function actorAccess(settings, userId, target) {
   const cfg = settings?.whitelistEnabled !== undefined ? settings : normalizeSettings(settings)
   const id = String(userId ?? '').trim()
-  if (!id) return { allowed: false, reason: '没有识别到发消息的 QQ 号。' }
+  if (!id) return { allowed: false, reason: '没有识别到发消息者的唯一用户 ID。' }
   if (!cfg.whitelistEnabled && !cfg.blacklistEnabled) return { allowed: true, reason: '' }
   if (cfg.blacklistEnabled && cfg.blacklist.some((entry) => filterEntryMatches(entry, id, target))) {
-    return { allowed: false, reason: '这个 QQ 号或当前群在干湿分离的黑名单里。' }
+    return { allowed: false, reason: '这个用户或当前会话在干湿分离的黑名单里。' }
   }
   if (
     cfg.whitelistEnabled &&
     !cfg.whitelist.some((entry) => filterEntryMatches(entry, id, target))
   ) {
-    return { allowed: false, reason: '这个 QQ 号和当前群都不在干湿分离的白名单里。' }
+    return { allowed: false, reason: '这个用户和当前会话都不在干湿分离的白名单里。' }
   }
   return { allowed: true, reason: '' }
 }
@@ -168,7 +171,7 @@ export function actorAccess(settings, userId, target) {
  * Full access check for this plugin.
  *
  * Background work can start a DSH session with host command/file tools, so the
- * public default is owner-only. When that gate is off, the QQ/group filters
+ * public default is owner-only. When that gate is off, the user/group filters
  * decide who may use it.
  */
 export function pluginAccess(settings, userId, target, authority) {
@@ -193,6 +196,32 @@ export function describeTarget(target) {
 export function parseTaskId(value) {
   const text = String(value ?? '').trim().replace(/^[#＃]/u, '')
   return /^\d+$/u.test(text) ? text : ''
+}
+
+/** The fixed fish-pond slot name shown to users and used in tool replies. */
+export function fishLabel(slot) {
+  return slot ? `#${Number(slot)}鱼苗` : ''
+}
+
+export function taskWorkerLabel(task) {
+  if (!task) return ''
+  if (task.workerKind === 'shrimp') return '小虾米'
+  return fishLabel(task.worker)
+}
+
+export function taskWorkerPhrase(task) {
+  if (!task) return ''
+  if (task.workerKind === 'shrimp') return '小虾米'
+  return task.worker ? `鱼塘${Number(task.worker)}号鱼苗` : ''
+}
+
+/** Human-readable sender identity; never assume the platform is QQ. */
+export function taskUserLabel(task) {
+  const platform = String(task?.target?.platform || task?.platform || '').trim()
+  const platformName = !platform ? '未知平台' : platform === 'qq' ? 'QQ' : platform
+  const name = String(task?.userName || '').trim()
+  const id = String(task?.user || '').trim() || '未知 ID'
+  return name ? `${platformName} ${name}（${id}）` : `${platformName} ${id}`
 }
 
 /**
@@ -240,10 +269,21 @@ function normalizeReference(value, noise = false) {
 /** Match a numeric task id or a fuzzy piece of the task name / instruction. */
 export function taskReferenceMatches(task, ref) {
   const id = parseTaskId(ref)
-  if (id) return String(task.id) === id
+  if (id) {
+    return (
+      String(task.id) === id ||
+      (task.workerKind !== 'shrimp' &&
+        task.worker !== undefined &&
+        task.worker !== null &&
+        String(task.worker) === id)
+    )
+  }
   const query = normalizeReference(ref, true)
   if (!query) return false
-  const haystack = normalizeReference(`${task.instruction || ''} ${task.label || ''}`, true)
+  const haystack = normalizeReference(
+    `${task.instruction || ''} ${task.brief || ''} ${task.label || ''} ${task.userName || ''} ${taskWorkerLabel(task)} ${taskWorkerPhrase(task)}`,
+    true,
+  )
   if (haystack.includes(query)) return true
   const tokens = String(ref ?? '')
     .split(/[\s,，、;；]+/u)
@@ -258,7 +298,19 @@ export function resolveTaskReference(tasks, ref) {
   if (!value) return { task: null, error: '', matches: [] }
   if (!rows.length) return { task: null, error: '当前没有可操作的后台任务。', matches: [] }
   const id = parseTaskId(value)
-  let matches = id ? rows.filter((task) => String(task.id) === id) : []
+  let matches = []
+  if (id) {
+    const byFish = rows.filter(
+      (task) =>
+        isOpenTask(task) &&
+        task.workerKind !== 'shrimp' &&
+        task.worker !== undefined &&
+        task.worker !== null &&
+        String(task.worker) === id,
+    )
+    if (byFish.length === 1) return { task: byFish[0], error: '', matches: byFish }
+    matches = rows.filter((task) => String(task.id) === id)
+  }
   if (!matches.length) {
     const query = normalizeReference(value, true)
     if (!query) return { task: null, error: `没有找到任务「${value}」。`, matches: [] }
@@ -272,7 +324,7 @@ export function resolveTaskReference(tasks, ref) {
   if (matches.length === 0) return { task: null, error: `没有找到任务「${value}」。`, matches: [] }
   const names = matches
     .slice(0, 6)
-    .map((task) => `#${task.id}（${taskName(task, 24)}）`)
+    .map((task) => `${taskWorkerLabel(task) || '排队任务'}（${task.brief || summarizeBrief(task.instruction)}）`)
     .join('、')
   return {
     task: null,
@@ -284,25 +336,34 @@ export function resolveTaskReference(tasks, ref) {
 export function taskSummary(task, now = Date.now()) {
   const status = STATE_LABELS[task.state] || task.state
   const elapsed = formatDuration((task.finishedAt || now) - (task.startedAt || task.createdAt))
-  const name = taskName(task, 40)
+  const name = task.brief || summarizeBrief(task.instruction)
+  const worker = taskWorkerLabel(task) || '排队'
   const paused =
     task.state === 'paused'
       ? '（可继续）'
       : task.state === 'queued'
         ? '（等前面的完成）'
         : ''
-  return `#${task.id} · ${status}${paused} · ${name}（${elapsed}）`
+  return `${worker} · ${status}${paused} · ${name}（${elapsed}）`
 }
 
 export function formatStatus(tasks, options = {}) {
   const now = options.now || Date.now()
   const limit = Math.max(1, Number(options.limit) || 12)
+  const recentMs = Number(options.recentMs) || 2 * 60 * 60_000
   const rows = [...tasks]
   const open = rows
     .filter(isOpenTask)
     .sort((a, b) => Number(b.id) - Number(a.id))
+  // Do not replay old task instructions into chat: old briefs may contain local
+  // paths or other text that the platform's outbound filter would block.
   const closed = rows
-    .filter((task) => !isOpenTask(task))
+    .filter(
+      (task) =>
+        !isOpenTask(task) &&
+        task.finishedAt &&
+        now - Number(task.finishedAt) <= recentMs,
+    )
     .sort((a, b) => Number(b.id) - Number(a.id))
   const listed = [...open, ...closed].slice(0, limit)
   if (listed.length === 0) return '当前会话没有干湿分离任务。'
@@ -325,7 +386,9 @@ function boardLine(task, now = Date.now()) {
   const status = STATE_LABELS[task.state] || task.state
   const when =
     isOpenTask(task) ? '' : task.finishedAt ? ` · ${formatDuration(now - task.finishedAt)}前` : ''
-  return `- #${task.id} · ${status}${when} · ${taskName(task, 64)} · 发起人 QQ ${task.user || '未知'}`
+  const worker = taskWorkerLabel(task) || '排队'
+  const name = task.brief || summarizeBrief(task.instruction)
+  return `- ${worker} · ${status}${when} · ${name} · 发起人 ${taskUserLabel(task)}`
 }
 
 /**
@@ -357,25 +420,34 @@ export function taskBoard(tasks, options = {}) {
     for (const task of recent) lines.push(boardLine(task, now))
   }
   lines.push(
-    '用户用编号或模糊名字说停、暂停、继续时，就是指上面的任务；需要操作就调用 aura-tool-dry_task 的 cancel / pause / resume，ref 可传编号或名字里的关键词。排队中的任务等前面空出名额会自动开始，也可以用 cancel 取消。',
+    '用户说“#1鱼苗”“1号鱼苗”或模糊名字要停、暂停、继续时，就是指上面的任务；需要操作就调用 aura-tool-dry_task 的 cancel / pause / resume，ref 可传鱼苗名、编号或名字里的关键词。排队中的任务等前面空出鱼苗会自动开始，也可以用 cancel 取消。',
   )
   return lines.join('\n')
 }
 
 export function startedReply(task) {
   const name = task.brief || summarizeBrief(task.instruction)
-  return `好，我已经把这件事放后台了（任务 #${task.id}）：${name}\n你接着聊，有结果我回来告诉你。`
+  const worker = taskWorkerPhrase(task)
+  const lead = worker ? `好，我已经把工作派给${worker}了：` : '好，我已经把这件事放后台了：'
+  return `${lead}${name}\n你接着聊，有结果我回来告诉你。`
 }
 
-export function queuedReply(task, { active = [], position = 0 } = {}) {
+export function queuedReply(task, { active = [], position = 0, reason = 'pond', roomFish = [] } = {}) {
   const name = task.brief || summarizeBrief(task.instruction)
   const running = active
     .slice(0, 3)
-    .map((item) => `#${item.id}（${taskName(item, 24)}）`)
+    .map((item) => `${taskWorkerLabel(item) || '正在忙的任务'}（${item.brief || summarizeBrief(item.instruction)}）`)
     .join('、')
   const ahead = position > 1 ? `前面还有 ${position - 1} 个排队的，` : ''
-  const now = running ? `现在先忙 ${running}` : '现在后台名额满了'
-  return `好，任务 #${task.id} 先排上队：${name}\n${ahead}${now}，前面的结束会自动开始这个，不用你再喊；不想等就说停掉 #${task.id}。`
+  const desiredFish = roomFish.length
+    ? taskWorkerPhrase(roomFish[0])
+    : ''
+  const lead =
+    reason === 'perchat'
+      ? `你这个聊天的鱼苗都忙着呢，${desiredFish ? `这条先排在${desiredFish}后面` : '这条先排着队'}`
+      : `鱼塘鱼苗不够用了，${desiredFish ? `这条先排在${desiredFish}后面` : '这条先排着队'}`
+  const now = running ? `现在先忙 ${running}` : '现在鱼塘满了'
+  return `好，${lead}：${name}\n${ahead}${now}，前面的结束会自动开始，不用你再喊；不想等就说停掉它。`
 }
 
 function compact(value) {
@@ -408,14 +480,16 @@ export function replyShowsQueued(reply) {
 }
 
 export function resumedReply(task) {
-  return `好，任务 #${task.id} 又继续在后台干上了：${taskName(task, 120)}。你先接着聊。`
+  const worker = taskWorkerPhrase(task) || '后台'
+  return `好，${worker}又继续忙刚才那件活了：${task.brief || summarizeBrief(task.instruction)}。你先接着聊。`
 }
 
 export function workerPrompt(task, workdir, options = {}) {
   const goal = String(task.instruction || '').trim()
   return [
-    '你是「干湿分离」安排的后台独立子会话，只负责把下面这一件活干完。',
-    '主聊天仍在正常进行；不要试图陪聊、不要给对方发 QQ 消息、不要再次委派或创建新的子会话。',
+    '你是「干湿分离」鱼塘安排的后台独立子会话，只负责把下面这一件活干完。',
+    '主聊天仍在正常进行；不要试图陪聊、不要给对方发聊天平台消息、不要再次委派或创建新的子会话。',
+    '这个窗口可能做过别的任务；不要引用、复述或泄露之前任务的内容，也不要受之前任务影响。',
     ...(options.resumed
       ? [
           options.sameSession
@@ -437,12 +511,14 @@ export function directResultText(task) {
   const status = STATE_LABELS[task.state] || task.state
   const goal = task.brief || summarizeBrief(task.instruction)
   const result = task.result || task.detail || '（没有返回文字结果）'
-  return `【干湿分离】后台任务 #${task.id} ${status}\n任务：${goal}\n${result}`
+  const worker = taskWorkerLabel(task) || '后台任务'
+  return `【干湿分离】${worker} ${status}\n任务：${goal}\n${result}`
 }
 
 export function mainResultNote(task) {
   const status = STATE_LABELS[task.state] || task.state
   const goal = task.brief || summarizeBrief(task.instruction)
   const result = task.result || task.detail || '（没有返回文字结果）'
-  return { goal, result, status }
+  const worker = taskWorkerLabel(task) || ''
+  return { goal, result, status, worker }
 }
