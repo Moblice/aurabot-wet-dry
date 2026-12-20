@@ -17,6 +17,7 @@ import {
   queuedReply,
   resolveFishReference,
   resolveTaskReference,
+  resolveToolActor,
   replyDescribesTask,
   replyShowsQueued,
   roomKeyOf,
@@ -156,6 +157,78 @@ test('ownerOnly defaults on, blocks non-owners and lets the owner bypass user fi
   const relaxed = { ownerOnly: false, whitelistEnabled: true, whitelist: ['qq:10001'] }
   assert.equal(pluginAccess(relaxed, '10001', privateTarget, 1).allowed, true)
   assert.equal(pluginAccess(relaxed, '99999', privateTarget, 1).allowed, false)
+})
+
+test('resolveToolActor accepts only a verifiable current platform turn', () => {
+  const owner = {
+    target: privateTarget,
+    session: {
+      platformTurn: true,
+      userId: '10001',
+      userName: 'Owner',
+      authority: 5,
+      messageId: 'm-1',
+    },
+    sourceMessage: (id) =>
+      id === 'm-1' ? { userId: '10001', authority: 5, text: '派个活' } : undefined,
+    actors: () => ['10001'],
+  }
+  const ok = resolveToolActor(owner, normalizeSettings({ ownerOnly: true }))
+  assert.equal(ok.allowed, true)
+  assert.equal(ok.user, '10001')
+  assert.equal(ok.authority, 5)
+
+  const background = {
+    ...owner,
+    session: { ...owner.session, platformTurn: false },
+  }
+  assert.equal(resolveToolActor(background, normalizeSettings({ ownerOnly: true })).allowed, false)
+
+  const taskTurn = { ...owner, task: true }
+  assert.equal(resolveToolActor(taskTurn, normalizeSettings({ ownerOnly: true })).allowed, false)
+
+  const commandTurn = { ...owner, viaCommand: true }
+  assert.equal(resolveToolActor(commandTurn, normalizeSettings({ ownerOnly: true })).allowed, false)
+
+  const missingSource = { ...owner, sourceMessage: () => undefined }
+  assert.equal(resolveToolActor(missingSource, normalizeSettings({ ownerOnly: true })).allowed, false)
+
+  const wrongSource = {
+    ...owner,
+    sourceMessage: () => ({ userId: '10001-stale', authority: 5, text: '旧消息' }),
+  }
+  assert.equal(resolveToolActor(wrongSource, normalizeSettings({ ownerOnly: true })).allowed, false)
+
+  const missingActors = { ...owner, actors: () => [] }
+  assert.equal(resolveToolActor(missingActors, normalizeSettings({ ownerOnly: true })).allowed, false)
+})
+
+test('resolveToolActor refuses an ordinary member after the owner in the same group', () => {
+  const member = {
+    target: groupTarget,
+    session: {
+      platformTurn: true,
+      userId: '20002',
+      userName: 'Member',
+      authority: 1,
+      messageId: 'm-2',
+    },
+    sourceMessage: () => ({ userId: '20002', authority: 1, text: '帮我跑个任务' }),
+    actors: () => ['20002'],
+  }
+  const denied = resolveToolActor(member, normalizeSettings({ ownerOnly: true }))
+  assert.equal(denied.allowed, false)
+  assert.match(denied.reason, /仅主人/u)
+
+  const mixed = {
+    ...member,
+    session: { ...member.session, userId: '10001', authority: 1 },
+    sourceMessage: () => ({ userId: '10001', authority: 5, text: '主人和普通群友都在场' }),
+    actors: () => ['10001', '20002'],
+  }
+  const mixedDenied = resolveToolActor(mixed, normalizeSettings({ ownerOnly: true }))
+  assert.equal(mixedDenied.allowed, false)
+  assert.match(mixedDenied.reason, /仅主人/u)
 })
 
 test('settings normalize switches, QQ lists and numeric bounds', () => {

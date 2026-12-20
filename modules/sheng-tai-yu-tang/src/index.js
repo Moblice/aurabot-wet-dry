@@ -30,6 +30,7 @@ import {
   replyShowsQueued,
   resolveFishReference,
   resolveTaskReference,
+  resolveToolActor,
   resumedReply,
   startedReply,
   summarizeBrief,
@@ -43,15 +44,14 @@ import {
 } from './core.js'
 
 export const name = '生态鱼塘'
-export const version = '1.1.0'
+export const version = '1.2.0'
 export const description = '生态鱼塘：主聊天负责唠嗑，鱼塘负责干活。'
 export const toolNames = ['dry_task']
 export const toolSummary =
   '把耗时任务交给固定鱼塘里的后台鱼苗执行，完成后回传结果；鱼塘满会排队或询问加鱼苗/小虾米，可查任务、暂停、继续、停止或换任务。'
 
-const NATIVE_TOOL_NAME = 'aura-tool-dry_task'
 const DRY_TOOL_DESCRIPTION = `聊天归聊天，干活归干活。当前对话遇到需要较长时间、多步、且不必马上给最终结果的工作（读写代码、跑命令、查长资料、处理文件、多步分析等），且继续做会耽误聊天时，用 action=start 把任务交给后台独立子会话。后台按「鱼塘繁荣度」固定养着一塘鱼苗，鱼苗名是 #1鱼苗、#2鱼苗……；每次派活会找一条空闲鱼苗，可用鱼苗不够时自动排队，不会无限新开窗口。调用 start/replace 时一并传 brief：用 1～2 句人话写给用户看，只写要做什么、关键对象/文件，不要贴完整任务书、验收标准或内部命令。start 成功后必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给鱼塘几号鱼苗了、要做什么，通常 1～2 句；不要提内部任务流水号，不要只回“已接单”“好的”，也不要把工具 JSON、任务书或验收标准原样发给用户；然后继续聊天，不要等待或轮询。status 查看本会话后台任务清单。用户只是追加/并行请求时用 start，不要取消旧任务。用户改口要替换旧任务时用 replace（ref 传旧任务，task 传新任务）；只有明确说旧的都不要了才传 all=true。用户用鱼苗名、编号或模糊名字要你停、暂停、继续时，分别用 cancel、pause、resume；ref 填鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词，不必等用户说全名，也不必要求固定指令。排队中的任务不能 pause，可以用 cancel 取消。只有用户明确说全部停止/都暂停时才传 all=true。不要把 stop 当成 pause，暂停的任务可以 resume。
-鱼塘满了时，工具会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，就直接用一两句人话说明鱼塘满了、这条先排在几号鱼苗后面，等它空出来会自动接上。若鱼塘全被别的主聊天占用、当前聊天在鱼塘里没有鱼苗，必须停下来问用户：要等鱼苗空出来、加一条鱼苗（把鱼塘繁荣度调大），还是临时丢给小虾米；不要擅自决定。只有用户明确同意后，才用 add_fish 加一条鱼苗，或用 shrimp 把指定排队任务交给临时小虾米。add_fish 和 shrimp 只有主人能用；小虾米每次使用都要重新征得用户同意，而且同一时间只有一个小虾米。不要替用户假装已经同意，也不要连续调用它们试探。主聊天每轮还会收到鱼塘名册，列出活鱼的名字、忙闲和成长进度。鱼苗完成足够多单会长大，从观赏鱼图鉴里换一个「鱼种·可爱名字」，窗口名也跟着改。用户点到名册里没有的鱼（比如已经归档）时，不要拿别的鱼顶包，直接回一句“那条鱼偷偷跑了，换一条吧”。普通问答、闲聊、简单短查询、必须马上回答的内容不要派。`
+鱼塘满了时，工具会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，就直接用一两句人话说明鱼塘满了、这条先排在几号鱼苗后面，等它空出来会自动接上。若鱼塘全被别的主聊天占用、当前聊天在鱼塘里没有鱼苗，必须停下来问用户：要等鱼苗空出来、加一条鱼苗（把鱼塘繁荣度调大），还是临时丢给小虾米；不要擅自决定。只有用户明确同意后，才用 add_fish 加一条鱼苗，或用 shrimp 把指定排队任务交给临时小虾米。add_fish 和 shrimp 只有主人能用；小虾米每次使用都要重新征得用户同意，而且同一时间只有一个小虾米。不要替用户假装已经同意，也不要连续调用它们试探。主聊天每轮还会收到鱼塘名册，列出活鱼的名字、忙闲和成长进度。鱼苗完成足够多单会长大，从观赏鱼图鉴里换一个「鱼种·可爱名字」，窗口名也跟着改。用户点到名册里没有的鱼（比如已经归档）时，不要拿别的鱼顶包，直接回一句“那条鱼偷偷跑了，换一条吧”。普通问答、闲聊、简单短查询、必须马上回答的内容不要派。后台任务只走本工具的 start，不要改用 aura-tool-task 或其它委派工具；本轮没有本工具或调用返回 unknown tool 时，就如实说明没接上，并让用户用 /dry 具体任务 派活（查询或停止可用 /dry-status、/dry-stop），不要用别的工具冒充。`
 
 const DRY_TOOL_PROPERTIES = {
   action: {
@@ -260,8 +260,6 @@ export function apply(ctx) {
   const startBriefings = new Map()
   let nextId = 1
   let disposed = false
-  const nativeDryTools = new Map()
-  const nativeDryContexts = new Map()
   let pondWindowsJob = null
   let fishGrowthChain = Promise.resolve()
 
@@ -349,7 +347,26 @@ export function apply(ctx) {
     } catch {
       // Ignore incomplete tool contexts.
     }
+    try {
+      const messageId = where?.session?.messageId
+      if (messageId && typeof where?.sourceMessage === 'function') {
+        add(where.sourceMessage(messageId)?.userId)
+      }
+    } catch {
+      // A prompt context may not expose the original source message.
+    }
     return [...ids]
+  }
+
+  function promptContextAllowed(where) {
+    const target = where?.target
+    if (!target) return false
+    const actors = currentActors(where)
+    if (!actors.length) return false
+    const authority = Number(where?.session?.authority) || 0
+    if (!(authority >= 1)) return false
+    const cfg = settingsFor(target)
+    return actors.every((id) => pluginAccess(cfg, id, target, authority).allowed)
   }
 
   function roomOfContext(where) {
@@ -790,7 +807,7 @@ export function apply(ctx) {
       const sent = await sendToChat(task, text)
       if (sent) {
         try {
-          ctx.reminder?.turn?.(task.room, resultReminder(task, cfg, queueStarted))
+          ctx.prompt.append(task.room, resultReminder(task, cfg, queueStarted))
         } catch {
           // A reminder is best-effort; the result itself was delivered.
         }
@@ -1996,21 +2013,18 @@ export function apply(ctx) {
     ].join('\n')
   }
 
-  ctx.rule(BACKGROUND_RULE)
+  // The fixed rule is a stable system instruction. It does not grant tool
+  // access by itself; the tool factory and execute re-check the current turn.
+  ctx.prompt.section('pond-rules', (where) =>
+    ['private', 'group'].includes(where?.target?.type) ? BACKGROUND_RULE : '',
+  )
   ctx.on('before-send', appendStartBriefing)
 
-  ctx.reminder.add((where) => {
+  ctx.prompt.context('pond-board', (where) => {
     const room = roomOfContext(where)
     if (!room) return ''
-    const cfg = settingsFor(where?.target)
-    const actors = currentActors(where)
-    if (!actors.length) return ''
-    if (
-      !actors.some((id) =>
-        pluginAccess(cfg, id, where?.target, where?.session?.authority).allowed,
-      )
-    )
-      return ''
+    if (!promptContextAllowed(where)) return ''
+    const cfg = settingsFor(where.target)
     const roster = fishRoster(livePondWorkers(), [...tasks.values()], {
       growAfterTasks: cfg.growAfterTasks,
       room,
@@ -2302,145 +2316,10 @@ export function apply(ctx) {
     }
   }
 
-  /**
-   * Aurabot rebuilds its chat tool catalog while a DSH turn is running, and
-   * DSH pins the tool definitions declared for each model step. Replacing our
-   * catalog entry in that window makes the next call fail as UNKNOWN_TOOL.
-   * Keep a stable DSH-native registration on the Aurabot chat agent instead;
-   * Aurabot only disposes its own registrations, so this one survives.
-   */
-  function dshAgentForSession(sessionId) {
-    try {
-      const agents = ctx.harness?.get?.('agents') || ctx.harness?.agents
-      if (!agents || typeof agents.get !== 'function') return null
-      const sid = String(sessionId || '')
-      if (!sid) return null
-      return (
-        agents.get(sid) ||
-        agents.get(sid.startsWith('session-') ? sid.slice(8) : `session-${sid}`) ||
-        null
-      )
-    } catch {
-      return null
-    }
-  }
-
-  function nativeDryTool(sessionId) {
-    return {
-      name: NATIVE_TOOL_NAME,
-      description: DRY_TOOL_DESCRIPTION,
-      parameters: {
-        type: 'object',
-        properties: DRY_TOOL_PROPERTIES,
-        required: DRY_TOOL_REQUIRED,
-        additionalProperties: false,
-      },
-      output: {
-        schema: DRY_TOOL_OUTPUT_SCHEMA,
-        render: (_args, value) => {
-          const result = value && typeof value === 'object' ? value : {}
-          return [
-            {
-              type: 'text',
-              text:
-                result.ok === false
-                  ? `✗ ${result.message || '没成功'}`
-                  : String(result.message || '✓'),
-            },
-          ]
-        },
-      },
-      async execute(args) {
-        const context = nativeDryContexts.get(sessionId)
-        if (!context) {
-          return { ok: false, message: '这个会话的后台工具上下文已失效，请再发一次。' }
-        }
-        return executeDryAction(args || {}, context)
-      },
-    }
-  }
-
-  function ensureNativeDryTool(where, context) {
-    const sid = String(where?.sessionId || '')
-    if (!sid) return false
-    const agent = dshAgentForSession(sid)
-    if (!agent?.ctx?.tools?.register) return false
-    nativeDryContexts.set(sid, context)
-    const existing = nativeDryTools.get(sid)
-    if (existing?.agent === agent) return true
-    if (existing) {
-      try {
-        existing.off?.()
-      } catch {
-        // A replaced/closed session may already have removed it.
-      }
-      nativeDryTools.delete(sid)
-    }
-    try {
-      const off = agent.ctx.tools.register(nativeDryTool(sid))
-      nativeDryTools.set(sid, { agent, off })
-      ctx.logger.info(`生态鱼塘：已为会话 ${sid.slice(-8)} 接上稳定的后台工具。`)
-      return true
-    } catch (error) {
-      ctx.logger.warn(`生态鱼塘：稳定挂载后台工具失败，改用普通方式：${errorText(error)}`)
-      return false
-    }
-  }
-
-  function removeNativeDryTool(sid) {
-    const existing = nativeDryTools.get(sid)
-    if (existing) {
-      try {
-        existing.off?.()
-      } catch {
-        // The session may already have been closed or replaced.
-      }
-      nativeDryTools.delete(sid)
-    }
-    nativeDryContexts.delete(sid)
-  }
-
-  function disposeNativeDryTools() {
-    for (const entry of nativeDryTools.values()) {
-      try {
-        entry.off?.()
-      } catch {
-        // Best effort during teardown.
-      }
-    }
-    nativeDryTools.clear()
-    nativeDryContexts.clear()
-  }
-
   ctx.tool(
     (where) => {
-      const target = where.target
-      const session = where.session
-      if (!target || !session) return []
-      const user = String(session.userId || '')
-      if (!user) return []
-      const cfg = settingsFor(target)
-      const authority = Number(session.authority) || 0
-      const allowed = pluginAccess(cfg, user, target, authority).allowed
-      const sid = String(where.sessionId || '')
-      if (sid) {
-        if (where.task === true || where.viaCommand === true) return []
-        if (!allowed) {
-          removeNativeDryTool(sid)
-          return []
-        }
-        if (
-          ensureNativeDryTool(where, {
-            target,
-            user,
-            userName: String(session.userName || ''),
-            authority,
-          })
-        )
-          return []
-      } else if (!allowed) {
-        return []
-      }
+      const actor = resolveToolActor(where, settingsFor(where?.target))
+      if (!actor.allowed) return []
       return [
         {
           name: 'dry_task',
@@ -2451,11 +2330,15 @@ export function apply(ctx) {
           required: DRY_TOOL_REQUIRED,
           outputSchema: DRY_TOOL_OUTPUT_SCHEMA,
           async execute(args = {}) {
+            const fresh = resolveToolActor(where, settingsFor(where?.target))
+            if (!fresh.allowed) {
+              return { ok: false, message: fresh.reason }
+            }
             return executeDryAction(args || {}, {
-              target,
-              user,
-              userName: String(session.userName || ''),
-              authority: Number(session.authority) || 0,
+              target: fresh.target,
+              user: fresh.user,
+              userName: fresh.userName,
+              authority: fresh.authority,
             })
           },
         },
@@ -2466,7 +2349,6 @@ export function apply(ctx) {
 
   ctx.on('dispose', () => {
     disposed = true
-    disposeNativeDryTools()
     for (const task of tasks.values()) {
       if (!isActiveTask(task)) continue
       const run = live.get(task.id)

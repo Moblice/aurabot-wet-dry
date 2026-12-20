@@ -195,6 +195,84 @@ export function pluginAccess(settings, userId, target, authority) {
   return actorAccess(cfg, userId, target)
 }
 
+/**
+ * Re-check the tool caller from the current turn instead of trusting an
+ * identity captured when an older tool registration was created.
+ *
+ * A tool call is only valid when it comes from one verifiable platform user
+ * in a real chat turn, the source message belongs to that user, and every
+ * sender currently taking part is allowed by this plugin. Background turns,
+ * command turns, mixed or stale identities, and replayed native tools are
+ * rejected.
+ */
+export function resolveToolActor(where, settings) {
+  const target = where?.target
+  const session = where?.session
+  if (!target || !session) return { allowed: false, reason: '当前会话无法确认。' }
+  if (where?.task === true || where?.viaCommand === true) {
+    return { allowed: false, reason: '这个回合不能操作鱼塘，请在聊天的正常回合里重试。' }
+  }
+  if (session.platformTurn !== true) {
+    return { allowed: false, reason: '这个回合不是来自可核验的聊天消息，不能操作鱼塘。' }
+  }
+  const userId = String(session.userId ?? '').trim()
+  if (!userId) {
+    return { allowed: false, reason: '本轮无法确认唯一发起人，请由一位用户单独发送要求。' }
+  }
+  const messageId = String(session.messageId ?? '').trim()
+  if (!messageId) {
+    return { allowed: false, reason: '本轮缺少可核验的消息 ID。' }
+  }
+  let source = null
+  try {
+    source =
+      typeof where.sourceMessage === 'function' ? where.sourceMessage(messageId) : null
+  } catch {
+    source = null
+  }
+  if (!source || String(source.userId ?? '').trim() !== userId) {
+    return { allowed: false, reason: '本轮发起人与当前发言人无法对应，请重新发送要求。' }
+  }
+  let actors = []
+  try {
+    actors = typeof where.actors === 'function' ? where.actors() : []
+  } catch {
+    actors = []
+  }
+  if (!Array.isArray(actors) || !actors.includes(userId)) {
+    return { allowed: false, reason: '本轮发言记录与当前发起人不一致，不能操作鱼塘。' }
+  }
+  const authority = Math.min(
+    Number(session.authority) || 0,
+    Number(source.authority) || 0,
+  )
+  if (!(authority >= 1)) {
+    return { allowed: false, reason: '无法核实当前发言人的权限等级。' }
+  }
+  const cfg = settings?.ownerOnly !== undefined ? settings : normalizeSettings(settings)
+  const ids = new Set([userId, ...actors.map((id) => String(id ?? '').trim())])
+  for (const id of ids) {
+    if (!id) continue
+    const access = pluginAccess(cfg, id, target, authority)
+    if (!access.allowed) {
+      return {
+        allowed: false,
+        reason: access.reason || '当前用户没有使用生态鱼塘的权限。',
+      }
+    }
+  }
+  return {
+    allowed: true,
+    reason: '',
+    settings: cfg,
+    target,
+    user: userId,
+    userName: String(session.userName ?? ''),
+    authority,
+    source,
+  }
+}
+
 export function describeTarget(target) {
   if (!target) return '未知会话'
   if (target.type === 'private') return `私聊 ${target.id}`

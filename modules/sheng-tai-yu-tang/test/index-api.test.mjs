@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { apply } from '../src/index.js'
+
+const target = { platform: 'qq', botId: 'bot-1', type: 'private', id: '10001' }
+
+function ownerWhere() {
+  return {
+    target,
+    sessionId: 'session-1',
+    session: {
+      platformTurn: true,
+      userId: '10001',
+      userName: 'Owner',
+      authority: 5,
+      messageId: 'm-1',
+    },
+    sourceMessage: (id) =>
+      id === 'm-1' ? { userId: '10001', authority: 5, text: '派个活' } : undefined,
+    actors: () => ['10001'],
+  }
+}
+
+function mockContext() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'eco-fishpond-test-'))
+  const settings = {
+    ownerOnly: true,
+    whitelistEnabled: false,
+    whitelist: [],
+    blacklistEnabled: false,
+    blacklist: [],
+    maxRunning: 1,
+    maxPerChat: 1,
+    growAfterTasks: 20,
+    timeoutMinutes: 30,
+    workdir: '',
+    preset: 'aurabot-subagent',
+    reuseSession: true,
+    wakeMain: true,
+  }
+  const prompts = { section: new Map(), context: new Map(), appended: [] }
+  const harnessReads = []
+  const events = new Map()
+  let toolFactory
+  let toolNames
+  const chain = {
+    alias() {
+      return chain
+    },
+    description() {
+      return chain
+    },
+    usage() {
+      return chain
+    },
+    authority() {
+      return chain
+    },
+    action() {
+      return chain
+    },
+  }
+  const ctx = {
+    baseDir: dataDir,
+    config: settings,
+    configForBot: () => settings,
+    scope: { isActive: true },
+    dataDir: (name) => join(dataDir, name),
+    logger: { info() {}, warn() {}, debug() {}, error() {} },
+    harness: {
+      get(name) {
+        harnessReads.push(name)
+        return null
+      },
+    },
+    chat: { available: false },
+    bots: { get: () => null },
+    setTimeout,
+    updateConfig() {},
+    on(name, callback) {
+      if (!events.has(name)) events.set(name, [])
+      events.get(name).push(callback)
+    },
+    prompt: {
+      section(id, entry) {
+        prompts.section.set(id, entry)
+        return () => {}
+      },
+      context(id, entry) {
+        prompts.context.set(id, entry)
+        return () => {}
+      },
+      append(chatId, text) {
+        prompts.appended.push({ chatId, text })
+        return () => {}
+      },
+    },
+    command() {
+      return chain
+    },
+    tool(factory, names) {
+      toolFactory = factory
+      toolNames = names
+      return () => {}
+    },
+  }
+  return {
+    ctx,
+    dataDir,
+    settings,
+    prompts,
+    harnessReads,
+    events,
+    tool: () => ({ factory: toolFactory, names: toolNames }),
+    dispose() {
+      rmSync(dataDir, { recursive: true, force: true })
+    },
+  }
+}
+
+test('plugin publishes through ctx.prompt and keeps ctx.tool per turn', async () => {
+  const harness = mockContext()
+  try {
+    apply(harness.ctx)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    assert.ok(harness.prompts.section.has('pond-rules'))
+    assert.ok(harness.prompts.context.has('pond-board'))
+    assert.doesNotMatch(harness.harnessReads.join(','), /agents/u)
+
+    const { factory, names } = harness.tool()
+    assert.deepEqual(names, ['dry_task'])
+    assert.equal(typeof factory, 'function')
+
+    const owner = ownerWhere()
+    const ownerTools = factory(owner)
+    assert.equal(ownerTools.length, 1)
+    const ownerReply = await ownerTools[0].execute({ action: 'status' })
+    assert.equal(ownerReply.ok, true)
+
+    const ordinary = ownerWhere()
+    ordinary.session.userId = '20002'
+    ordinary.session.authority = 1
+    ordinary.sourceMessage = () => ({ userId: '20002', authority: 1, text: '我也要跑' })
+    ordinary.actors = () => ['20002']
+    assert.deepEqual(factory(ordinary), [])
+
+    const background = ownerWhere()
+    background.session.platformTurn = false
+    assert.deepEqual(factory(background), [])
+
+    // The tool spec captured for the owner must re-check when it actually runs.
+    owner.session.userId = '20002'
+    owner.session.authority = 1
+    owner.sourceMessage = () => ({ userId: '20002', authority: 1, text: '换成我发言' })
+    owner.actors = () => ['20002']
+    const stale = await ownerTools[0].execute({ action: 'status' })
+    assert.equal(stale.ok, false)
+    assert.match(stale.message, /仅主人|发起人|权限/u)
+
+    const rules = harness.prompts.section.get('pond-rules')
+    const board = harness.prompts.context.get('pond-board')
+    assert.equal(typeof rules, 'function')
+    assert.equal(typeof board, 'function')
+    assert.match(rules(ownerWhere()), /生态鱼塘/u)
+    // The fixed rule stays in the system prompt; the current-turn tool check
+    // still hides the tool from the ordinary member.
+    assert.match(rules(ordinary), /生态鱼塘/u)
+    assert.equal(board(ordinary), '')
+    assert.equal(typeof board(ownerWhere()), 'string')
+  } finally {
+    for (const callback of harness.events.get('dispose') || []) callback()
+    harness.dispose()
+  }
+})
