@@ -16,16 +16,19 @@ import {
   directResultText,
   filterOverlapKeys,
   fishLabel,
+  fishRoster,
   formatStatus,
   isActiveTask,
   isOpenTask,
   mainResultNote,
+  makeAdultFishName,
   normalizeSettings,
   parseTaskId,
   pluginAccess,
   queuedReply,
   replyDescribesTask,
   replyShowsQueued,
+  resolveFishReference,
   resolveTaskReference,
   resumedReply,
   startedReply,
@@ -40,22 +43,22 @@ import {
 } from './core.js'
 
 export const name = '生态鱼塘'
-export const version = '1.0.1'
+export const version = '1.1.0'
 export const description = '生态鱼塘：主聊天负责唠嗑，鱼塘负责干活。'
 export const toolNames = ['dry_task']
 export const toolSummary =
   '把耗时任务交给固定鱼塘里的后台鱼苗执行，完成后回传结果；鱼塘满会排队或询问加鱼苗/小虾米，可查任务、暂停、继续、停止或换任务。'
 
 const NATIVE_TOOL_NAME = 'aura-tool-dry_task'
-const DRY_TOOL_DESCRIPTION = `聊天归聊天，干活归干活。当前对话遇到需要较长时间、多步、且不必马上给最终结果的工作（读写代码、跑命令、查长资料、处理文件、多步分析等），且继续做会耽误聊天时，用 action=start 把任务交给后台独立子会话。后台按「鱼脑容量」固定养着一塘鱼苗，鱼苗名是 #1鱼苗、#2鱼苗……；每次派活会找一条空闲鱼苗，可用鱼苗不够时自动排队，不会无限新开窗口。调用 start/replace 时一并传 brief：用 1～2 句人话写给用户看，只写要做什么、关键对象/文件，不要贴完整任务书、验收标准或内部命令。start 成功后必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给鱼塘几号鱼苗了、要做什么，通常 1～2 句；不要提内部任务流水号，不要只回“已接单”“好的”，也不要把工具 JSON、任务书或验收标准原样发给用户；然后继续聊天，不要等待或轮询。status 查看本会话后台任务清单。用户只是追加/并行请求时用 start，不要取消旧任务。用户改口要替换旧任务时用 replace（ref 传旧任务，task 传新任务）；只有明确说旧的都不要了才传 all=true。用户用鱼苗名、编号或模糊名字要你停、暂停、继续时，分别用 cancel、pause、resume；ref 填鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词，不必等用户说全名，也不必要求固定指令。排队中的任务不能 pause，可以用 cancel 取消。只有用户明确说全部停止/都暂停时才传 all=true。不要把 stop 当成 pause，暂停的任务可以 resume。
-鱼塘满了时，工具会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，就直接用一两句人话说明鱼塘满了、这条先排在几号鱼苗后面，等它空出来会自动接上。若鱼塘全被别的主聊天占用、当前聊天在鱼塘里没有鱼苗，必须停下来问用户：要等鱼苗空出来、加一条鱼苗（把鱼脑容量调大），还是临时丢给小虾米；不要擅自决定。只有用户明确同意后，才用 add_fish 加一条鱼苗，或用 shrimp 把指定排队任务交给临时小虾米。add_fish 和 shrimp 只有主人能用；小虾米每次使用都要重新征得用户同意，而且同一时间只有一个小虾米。不要替用户假装已经同意，也不要连续调用它们试探。普通问答、闲聊、简单短查询、必须马上回答的内容不要派。`
+const DRY_TOOL_DESCRIPTION = `聊天归聊天，干活归干活。当前对话遇到需要较长时间、多步、且不必马上给最终结果的工作（读写代码、跑命令、查长资料、处理文件、多步分析等），且继续做会耽误聊天时，用 action=start 把任务交给后台独立子会话。后台按「鱼塘繁荣度」固定养着一塘鱼苗，鱼苗名是 #1鱼苗、#2鱼苗……；每次派活会找一条空闲鱼苗，可用鱼苗不够时自动排队，不会无限新开窗口。调用 start/replace 时一并传 brief：用 1～2 句人话写给用户看，只写要做什么、关键对象/文件，不要贴完整任务书、验收标准或内部命令。start 成功后必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给鱼塘几号鱼苗了、要做什么，通常 1～2 句；不要提内部任务流水号，不要只回“已接单”“好的”，也不要把工具 JSON、任务书或验收标准原样发给用户；然后继续聊天，不要等待或轮询。status 查看本会话后台任务清单。用户只是追加/并行请求时用 start，不要取消旧任务。用户改口要替换旧任务时用 replace（ref 传旧任务，task 传新任务）；只有明确说旧的都不要了才传 all=true。用户用鱼苗名、编号或模糊名字要你停、暂停、继续时，分别用 cancel、pause、resume；ref 填鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词，不必等用户说全名，也不必要求固定指令。排队中的任务不能 pause，可以用 cancel 取消。只有用户明确说全部停止/都暂停时才传 all=true。不要把 stop 当成 pause，暂停的任务可以 resume。
+鱼塘满了时，工具会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，就直接用一两句人话说明鱼塘满了、这条先排在几号鱼苗后面，等它空出来会自动接上。若鱼塘全被别的主聊天占用、当前聊天在鱼塘里没有鱼苗，必须停下来问用户：要等鱼苗空出来、加一条鱼苗（把鱼塘繁荣度调大），还是临时丢给小虾米；不要擅自决定。只有用户明确同意后，才用 add_fish 加一条鱼苗，或用 shrimp 把指定排队任务交给临时小虾米。add_fish 和 shrimp 只有主人能用；小虾米每次使用都要重新征得用户同意，而且同一时间只有一个小虾米。不要替用户假装已经同意，也不要连续调用它们试探。主聊天每轮还会收到鱼塘名册，列出活鱼的名字、忙闲和成长进度。鱼苗完成足够多单会长大，从观赏鱼图鉴里换一个「鱼种·可爱名字」，窗口名也跟着改。用户点到名册里没有的鱼（比如已经归档）时，不要拿别的鱼顶包，直接回一句“那条鱼偷偷跑了，换一条吧”。普通问答、闲聊、简单短查询、必须马上回答的内容不要派。`
 
 const DRY_TOOL_PROPERTIES = {
   action: {
     type: 'string',
     enum: ['start', 'status', 'pause', 'resume', 'cancel', 'replace', 'add_fish', 'shrimp'],
     description:
-      'start 派活/排队，status 查任务，pause 暂停，resume 继续，cancel 停止，replace 停掉旧任务并开新任务；add_fish 加一条鱼苗（加大鱼脑容量），shrimp 把排队的任务交给临时小虾米（都要用户明确同意，且只有主人能用）。',
+      'start 派活/排队，status 查任务，pause 暂停，resume 继续，cancel 停止，replace 停掉旧任务并开新任务；add_fish 加一条鱼苗（加大鱼塘繁荣度），shrimp 把排队的任务交给临时小虾米（都要用户明确同意，且只有主人能用）。',
   },
   task: {
     type: 'string',
@@ -70,6 +73,11 @@ const DRY_TOOL_PROPERTIES = {
     type: 'string',
     description:
       'action=pause/resume/cancel/replace/shrimp 时要操作的任务：鱼苗名（如“1号鱼苗”“#1鱼苗”）、编号或任务名里的关键词（可模糊，例如“蓝鲸”）。',
+  },
+  fish: {
+    type: 'string',
+    description:
+      'action=start 时可选：用户点名了某条鱼（如“孔雀鱼·小桃”“1号鱼苗”）就传它的名字，任务只派给它；它正忙会排队，找不到（已归档）会提示“偷偷跑了”。没点名就不传。',
   },
   all: {
     type: 'boolean',
@@ -94,11 +102,13 @@ const DRY_TOOL_OUTPUT_SCHEMA = {
 export const usage = `鱼塘开张，聊天照旧。
 
 - 主聊天继续陪你唠。遇到费时、费脑、又不该耽误正事的活儿，大模型会顺手丢进后台鱼塘，让一条鱼苗慢慢忙；普通闲聊不会去惊动鱼苗。
-- 鱼塘按「鱼脑容量」养着一排 #1鱼苗、#2鱼苗……，常驻在 DSH 的「鱼塘」工作区。有活就找空着的鱼苗，鱼塘满了先排队；暂停的鱼苗还占着坑，想腾位置就暂停或收工。
+- 鱼塘按「鱼塘繁荣度」养着一排 #1鱼苗、#2鱼苗……，常驻在 DSH 的「鱼塘」工作区。有活就找空着的鱼苗，鱼塘满了先排队；暂停的鱼苗还占着坑，想腾位置就暂停或收工。
 - 鱼塘满了会先跟你商量：是让当前聊天的鱼苗加塞，往塘里再添一条鱼苗，还是实在等不及，临时请小虾米顶一下。添鱼苗和小虾米都得主人点头；小虾米每次出马都要重新问过。
 - 开局和收工都像聊天：告诉你活交给了几号鱼苗、在忙什么；结果回来，再由当前人格自然地说。不把任务书、验收标准或工具 JSON 甩你脸上。
 - 想喊停不用背口令：直接说“停掉 1 号鱼苗”“暂停蓝鲸那个”“继续 1 号鱼苗”“全停”就行。主聊天手边一直有鱼塘的实时小抄。
 - 指令是备胎：/dry 或 /鱼塘 派活，/dry-status 或 /鱼塘状态 查岗，/dry-stop 或 /鱼塘停止 收工，/dry-pause 或 /鱼塘暂停 歇会儿，/dry-resume 或 /鱼塘继续 接着干，/dry-check 或 /鱼塘自检 检查鱼塘。
+- 鱼苗也会长大：每完成一单记一次成长，攒够「鱼苗长大线」后会从观赏鱼图鉴里抽一个“鱼种·可爱名字”，窗口也跟着改名，以后就叫它这个名字。
+- 点名某条活鱼也行；它正忙就先排在它后面。已经归档的鱼就别惦记了——它偷偷跑了，翻翻归档就好。
 - 各聊天平台各认各的人，按当前平台的用户和群/会话区分，不串塘。
 - 鱼苗本事不小：能读文件、跑命令、查资料。默认只有主人能喊得动；要让其他人也来钓鱼，先关掉「仅主人可用」，再按用户/会话放行。别把会拆家的鱼苗放给不熟的人。`
 
@@ -133,22 +143,29 @@ const settingsSchema = Schema.object({
     .max(100)
     .step(1)
     .default(DEFAULT_SETTINGS.maxRunning)
-    .title('鱼脑容量')
+    .title('鱼塘繁荣度')
     .description('整个鱼塘养几条鱼苗窗口（#1鱼苗、#2鱼苗……），也是最多同时运行多少个后台任务。每条鱼苗一次做一个任务；暂停的任务仍占着自己的鱼苗窗口，排队的等空出来的鱼苗。'),
   maxPerChat: Schema.number()
     .min(1)
     .max(100)
     .step(1)
     .default(DEFAULT_SETTINGS.maxPerChat)
-    .title('过载上限')
-    .description('同一个主聊天窗口最多同时占用几条鱼苗/几个后台任务；超过这个过载上限就自动排队，等前面结束自己接上。'),
+    .title('友谊鱼群')
+    .description('同一个主聊天窗口最多同时占用几条鱼苗/几个后台任务；超过这个数量就自动排队，等前面结束自己接上。'),
+  growAfterTasks: Schema.number()
+    .min(1)
+    .max(10000)
+    .step(1)
+    .default(DEFAULT_SETTINGS.growAfterTasks)
+    .title('鱼苗长大线')
+    .description('一条鱼苗完成多少单后长大，默认 20 单。长大后它会从观赏鱼图鉴里抽一个新名字，窗口也跟着改名；已经归档的鱼不参与重名判断。'),
   timeoutMinutes: Schema.number()
     .min(1)
     .max(1440)
     .step(1)
     .default(DEFAULT_SETTINGS.timeoutMinutes)
-    .title('雷霆大思考')
-    .description('每次后台任务最多“雷霆大思考”多少分钟；到点还没想完就停下并回报超时。暂停、排队等待都不计时，恢复后重新计时。'),
+    .title('鱼鱼也要雷霆大思考')
+    .description('每次后台任务最多让鱼鱼“雷霆大思考”多少分钟；到点还没想完就停下并回报超时。暂停、排队等待都不计时，恢复后重新计时。'),
   workdir: Schema.path({ filters: ['directory'], allowCreate: true })
     .default(DEFAULT_SETTINGS.workdir)
     .title('干活目录')
@@ -195,9 +212,10 @@ const WORKSPACE_TITLE = '鱼塘'
 const LEGACY_POND_TITLE = /^(?:干湿分离\s*·|#\d+鱼苗\s*·|小虾米\s*·)/u
 const POND_WINDOW_TITLE = /^(?:#\d+鱼苗|小虾米)$/u
 const BACKGROUND_RULE = `## 生态鱼塘 · 后台任务
-- 聊天归聊天，干活归干活。当前工具列表里有 \`aura-tool-dry_task\` 时，凡是需要把耗时、多步、会耽误当前聊天的工作交给后台，一律调用 \`aura-tool-dry_task\` 的 \`start\`；不要调用 \`aura-tool-task\`、其它委派/子智能体工具，也不要自己另开会话或等待任务完成。后台按「鱼脑容量」固定养着一塘鱼苗（#1鱼苗、#2鱼苗……），不会无限新开子会话窗口。
+- 聊天归聊天，干活归干活。当前工具列表里有 \`aura-tool-dry_task\` 时，凡是需要把耗时、多步、会耽误当前聊天的工作交给后台，一律调用 \`aura-tool-dry_task\` 的 \`start\`；不要调用 \`aura-tool-task\`、其它委派/子智能体工具，也不要自己另开会话或等待任务完成。后台按「鱼塘繁荣度」固定养着一塘鱼苗（#1鱼苗、#2鱼苗……），不会无限新开子会话窗口。
 - 调用 \`start\` 或 \`replace\` 时一并传 \`brief\`：用 1～2 句人话写给用户看，只讲要做什么和关键对象/文件，不要贴完整任务书、验收标准或内部命令。\`start\` 成功后，**必须立刻用当前人格、像平时聊天一样自然告诉用户这活交给了鱼塘几号鱼苗、要做什么，通常 1～2 句，不能只回“已接单”“好的”**；不要提内部任务流水号，不要把工具返回的任务书、JSON 或内部截断字样原样发给用户。然后继续当前聊天，不要等待或轮询。
-- 鱼塘满了时，\`start\` 会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，要自然告诉用户鱼塘满了、这条先排在几号鱼苗后面、等它空出来会自动接上；如果用户想马上开始，可以问要不要加一条鱼苗。若当前聊天在鱼塘里没有鱼苗、鱼塘都被别的主聊天占用，必须停下来问用户：等鱼苗空出来、加一条鱼苗（调大鱼脑容量），还是临时丢给小虾米。不要擅自选择，也不要只回“好的/排队了”，不要假装已经开始。
+- 主聊天每轮会收到鱼塘名册，上面有活鱼的名字、忙闲和成长进度。鱼苗每完成一单积累经验，达到面板里的「鱼苗长大线」后会长大，窗口名换成「观赏鱼种类·可爱名字」；以后就用新名字称呼它。用户点名某条鱼时，先看名册；名册里没有的鱼多半是已经归档偷偷跑了，不要拿别的鱼顶包，直接回一句“那条鱼偷偷跑了，换一条吧”。用户点名让某条活鱼做时，调用 \`start\` 并传 \`fish\`；它正忙会排在它后面，不要自己改派别的鱼。
+- 鱼塘满了时，\`start\` 会返回排队结果或提示需要选择。若当前聊天自己还有鱼苗在忙，要自然告诉用户鱼塘满了、这条先排在几号鱼苗后面、等它空出来会自动接上；如果用户想马上开始，可以问要不要加一条鱼苗。若当前聊天在鱼塘里没有鱼苗、鱼塘都被别的主聊天占用，必须停下来问用户：等鱼苗空出来、加一条鱼苗（调大鱼塘繁荣度），还是临时丢给小虾米。不要擅自选择，也不要只回“好的/排队了”，不要假装已经开始。
 - 只有用户明确同意后，才用 \`add_fish\` 加一条鱼苗，或用 \`shrimp\` 把一条排队任务交给临时小虾米。\`add_fish\` 和 \`shrimp\` 只有主人能用；小虾米每次使用都要重新征得用户同意，同一时间只有一个小虾米。加完鱼苗后不要再次调用 \`start\` 重复派同一条任务。
 - 主聊天会看到「生态鱼塘 · 本会话后台任务」清单，里面有鱼苗名或排队状态、状态（执行中/排队中/已暂停）、任务名和发起人（平台 + 用户，不一定是 QQ）。用户用鱼苗名、编号或模糊名字说「停 / 别做了 / 暂停 / 继续」时，按清单判断是哪一条，直接调用 \`aura-tool-dry_task\` 的 \`cancel / pause / resume\`；\`ref\` 传鱼苗名（如“1号鱼苗”“#1鱼苗”）或任务名里的关键词即可，不要要求用户说固定指令或全名，也不要说不知道有哪些后台任务。排队中的任务也可以用 \`cancel\` 取消，不能 \`pause\`。
 - 用户只是**追加/并行**请求（例如“再来一首光年之外”，旧任务还要继续）时，用 \`start\`：有空鱼苗就新开，没有就排队，不要取消旧任务。
@@ -245,6 +263,7 @@ export function apply(ctx) {
   const nativeDryTools = new Map()
   const nativeDryContexts = new Map()
   let pondWindowsJob = null
+  let fishGrowthChain = Promise.resolve()
 
   const alive = () => !disposed && (!ctx.scope || ctx.scope.isActive !== false)
 
@@ -415,6 +434,15 @@ export function apply(ctx) {
       const end = /[。！？.!?]$/u.test(brief) ? '' : '。'
       const coversTask = replyDescribesTask(said + appended, { instruction: brief })
       if (item.mode === 'queued') {
+        if (item.task.preferredWorker) {
+          if (!coversTask) appended += `\n${brief}${end}`
+          if (!replyShowsQueued(said + appended)) {
+            const fish =
+              item.task.preferredFishLabel || fishLabel(item.task.preferredWorker)
+            appended += `\n已经给「${fish}」排上了，等它有空就会接上。`
+          }
+          continue
+        }
         if (!coversTask) appended += `\n${brief}${end}`
         if (!replyShowsQueued(said + appended)) {
           const busy = (item.active || [])
@@ -503,6 +531,10 @@ export function apply(ctx) {
           botId: String(row.botId || row.target?.botId || ''),
           worker: Number(row.worker) || 0,
           workerKind: row.workerKind === 'shrimp' || row.shrimp === true ? 'shrimp' : 'fish',
+          workerAdult: String(row.workerAdult || ''),
+          preferredWorker: Number(row.preferredWorker) || 0,
+          preferredFishLabel: String(row.preferredFishLabel || ''),
+          grewTo: String(row.grewTo || ''),
           askedAt: Number(row.askedAt) || 0,
           authority: Number(row.authority) || 0,
           label: String(row.label || describeTarget(row.target)),
@@ -548,6 +580,8 @@ export function apply(ctx) {
             room: String(entry.room || ''),
             user: String(entry.user || ''),
             preset: String(entry.preset || DEFAULT_SETTINGS.preset),
+            tasks: Math.max(0, Number(entry.tasks) || 0),
+            adult: String(entry.adult || ''),
           })
         }
       }
@@ -582,9 +616,13 @@ export function apply(ctx) {
           workdir: task.workdir,
           room: task.room,
           user: task.user,
+          tasks: 0,
+          adult: String(task.workerAdult || task.adult || ''),
           updatedAt: Date.now(),
         })
       }
+      const adopted = task.worker ? workers.get(String(task.worker)) : null
+      if (adopted?.adult) task.workerAdult = adopted.adult
     }
     if (interrupted || tasks.size > 100) persist()
   }
@@ -701,6 +739,11 @@ export function apply(ctx) {
             `队列自动继续：${continued
               .map((item) => `${taskWorkerLabel(item) || '后台任务'}（${item.brief || summarizeBrief(item.instruction)}）`)
               .join('、')} 已开始执行。如果和当前回复相关，可以顺带告诉用户。`,
+          ]
+        : []),
+      ...(task.grewTo
+        ? [
+            `鱼塘喜讯：${fishLabel(task.worker)} 长大了，现在叫「${task.grewTo}」。回复结果时可以顺口提一句。`,
           ]
         : []),
       '请用当前人格简短、自然地把结果告诉用户，然后继续当前聊天。不要再次派这个任务，不要调用工具重做。',
@@ -889,6 +932,8 @@ export function apply(ctx) {
             workdir: canonical,
             room: '',
             user: '',
+            tasks: 0,
+            adult: '',
             updatedAt: Date.now(),
           })
           createdCount++
@@ -901,6 +946,7 @@ export function apply(ctx) {
       if (createdCount) {
         ctx.logger.info(`生态鱼塘：鱼塘里准备了 ${createdCount} 条新鱼苗窗口。`)
       }
+      void growEligibleFish(cfg)
     })()
       .catch((error) => {
         ctx.logger.warn(`生态鱼塘：准备鱼塘工作区失败：${errorText(error)}`)
@@ -909,6 +955,116 @@ export function apply(ctx) {
         pondWindowsJob = null
       })
     return pondWindowsJob
+  }
+
+  function livePondWorkers() {
+    const archived = new Set(hostServices().workspaceRegistry?.archivedSessionIds || [])
+    return [...workers.values()].filter(
+      (entry) => entry?.sessionId && !archived.has(entry.sessionId),
+    )
+  }
+
+  async function liveWorkspaceTitles(workspaceId) {
+    const controller = hostServices().sessionController
+    const registry = hostServices().workspaceRegistry
+    const workspace = workspaceId && registry?.get ? registry.get(workspaceId) : null
+    const workspaceIds = new Set(workspace?.sessionIds || [])
+    const archived = new Set(registry?.archivedSessionIds || [])
+    const titles = new Set()
+    if (controller?.list) {
+      try {
+        const listed = await controller.list({}, new AbortController().signal)
+        for (const item of listed?.items || []) {
+          const sessionId = String(item?.sessionId || '')
+          if (!sessionId || !workspaceIds.has(sessionId) || archived.has(sessionId)) continue
+          const title = String(item?.projections?.values?.title || item?.title || '')
+          if (title) titles.add(title)
+        }
+      } catch {
+        // Fall back to the names this plugin already knows.
+      }
+    }
+    for (const entry of workers.values()) {
+      if (entry?.adult) titles.add(entry.adult)
+    }
+    return titles
+  }
+
+  function queueFishGrowth(work) {
+    const run = fishGrowthChain.then(work, work)
+    fishGrowthChain = run.catch(() => {})
+    return run
+  }
+
+  async function promoteFishIfReady(slot, cfg, task = null) {
+    const key = String(slot)
+    const entry = workers.get(key)
+    if (!entry || entry.adult) return
+    const threshold = Math.max(1, Number(cfg.growAfterTasks) || 20)
+    if (Math.max(0, Number(entry.tasks) || 0) < threshold) return
+    await queueFishGrowth(async () => {
+      const current = workers.get(key)
+      if (!current || current.adult || current.sessionId !== entry.sessionId) return
+      const registry = hostServices().workspaceRegistry
+      if (registry?.archivedSessionIds?.includes(current.sessionId)) return
+      const used = await liveWorkspaceTitles(current.workspaceId)
+      for (const worker of livePondWorkers()) {
+        if (worker.adult) used.add(worker.adult)
+        const label = fishLabel(worker.slot)
+        if (label) used.add(label)
+      }
+      const adult = makeAdultFishName(used)
+      current.adult = adult
+      current.updatedAt = Date.now()
+      for (const row of tasks.values()) {
+        if (
+          row.workerKind === 'fish' &&
+          Number(row.worker) === Number(slot) &&
+          row.sessionId === current.sessionId
+        ) {
+          row.workerAdult = adult
+        }
+      }
+      if (task) task.grewTo = adult
+      persist()
+      try {
+        const controller = hostServices().sessionController
+        await controller?.rename?.({
+          sessionId: current.sessionId,
+          title: safeTitle(adult, adult),
+        })
+      } catch (error) {
+        ctx.logger.debug?.(`生态鱼塘：鱼苗改名失败：${errorText(error)}`)
+      }
+      ctx.logger.info(`生态鱼塘：${fishLabel(slot)} 长大了，现在叫 ${adult}。`)
+    })
+  }
+
+  async function growFishForCompletedTask(task, cfg) {
+    if (task.workerKind !== 'fish' || !task.worker) return
+    const entry = workers.get(String(task.worker))
+    if (!entry) return
+    entry.tasks = Math.max(0, Number(entry.tasks) || 0) + 1
+    entry.updatedAt = Date.now()
+    persist()
+    try {
+      await promoteFishIfReady(task.worker, cfg, task)
+    } catch (error) {
+      ctx.logger.warn(`生态鱼塘：鱼苗长大失败：${errorText(error)}`)
+    }
+  }
+
+  async function growEligibleFish(cfg) {
+    const threshold = Math.max(1, Number(cfg.growAfterTasks) || 20)
+    for (const [key, entry] of [...workers.entries()]) {
+      if (!entry || entry.adult) continue
+      if (Math.max(0, Number(entry.tasks) || 0) < threshold) continue
+      try {
+        await promoteFishIfReady(key, cfg)
+      } catch (error) {
+        ctx.logger.warn(`生态鱼塘：鱼苗长大失败：${errorText(error)}`)
+      }
+    }
   }
 
   function openFishTasks(exceptTaskId = '') {
@@ -929,11 +1085,22 @@ export function apply(ctx) {
     return used
   }
 
-  function freeFishSlots(cfg, exceptTaskId = '') {
+  function reservedFishSlots(exceptTaskId = '') {
+    const reserved = new Set()
+    for (const task of tasks.values()) {
+      if (task.id === exceptTaskId) continue
+      if (task.state !== 'queued' || !task.preferredWorker) continue
+      reserved.add(Number(task.preferredWorker))
+    }
+    return reserved
+  }
+
+  function freeFishSlots(cfg, exceptTaskId = '', options = {}) {
     const used = usedFishSlots(exceptTaskId)
+    const reserved = options.respectReserved ? reservedFishSlots(exceptTaskId) : null
     const slots = []
     for (let slot = 1; slot <= Number(cfg.maxRunning || 0); slot++) {
-      if (!used.has(slot)) slots.push(slot)
+      if (!used.has(slot) && !reserved?.has(slot)) slots.push(slot)
     }
     return slots
   }
@@ -942,13 +1109,17 @@ export function apply(ctx) {
     return openFishTasks(exceptTaskId).filter((task) => task.room === room)
   }
 
-  function chooseFishSlot(task, cfg) {
-    const free = freeFishSlots(cfg, task.id)
+  function chooseFishSlot(task, cfg, options = {}) {
+    const free = freeFishSlots(cfg, task.id, options)
     if (!free.length) return 0
     if (cfg.reuseSession) {
       for (const slot of free) {
         const entry = workers.get(String(slot))
         if (entry && entry.room === task.room && entry.user === task.user) return slot
+      }
+      for (const slot of free) {
+        const entry = workers.get(String(slot))
+        if (entry && !entry.room && !entry.user) return slot
       }
     }
     return free[0]
@@ -1111,6 +1282,8 @@ export function apply(ctx) {
       workdir: canonical,
       room: task.room,
       user: task.user,
+      tasks: 0,
+      adult: '',
       updatedAt: Date.now(),
     })
     return created
@@ -1249,6 +1422,8 @@ export function apply(ctx) {
       await acquired.agent.whenIdle()
       if (!alive() || run.done || !isActiveTask(task)) return
       const result = await readTaskResult(acquired.agent, startSeq)
+      await growFishForCompletedTask(task, cfg)
+      if (!alive() || run.done || !isActiveTask(task)) return
       concludeTask(task, 'completed', result, { notify: true })
     } catch (error) {
       if (!alive() || run.done || !isActiveTask(task)) return
@@ -1308,7 +1483,11 @@ export function apply(ctx) {
   }
 
   function launchTask(task, cfg) {
-    if (task.workerKind !== 'shrimp') assignFishSlot(task, cfg)
+    if (task.workerKind !== 'shrimp') {
+      assignFishSlot(task, cfg)
+      const fish = workers.get(String(task.worker))
+      task.workerAdult = String(fish?.adult || '')
+    }
     const run = {
       done: false,
       agent: null,
@@ -1357,8 +1536,17 @@ export function apply(ctx) {
       if (task.state !== 'queued') continue
       const cfg = settingsFor(task.target)
       if (activeTasks().filter((item) => item.room === task.room).length >= cfg.maxPerChat) continue
-      if (!freeFishSlots(cfg).length) continue
-      const slot = chooseFishSlot(task, cfg)
+      if (task.preferredWorker) {
+        const slot = Number(task.preferredWorker)
+        if (usedFishSlots().has(slot)) continue
+        task.workerKind = 'fish'
+        task.worker = slot
+        launchTask(task, cfg)
+        started.push(task)
+        continue
+      }
+      if (!freeFishSlots(cfg, task.id, { respectReserved: true }).length) continue
+      const slot = chooseFishSlot(task, cfg, { respectReserved: true })
       if (!slot) continue
       task.workerKind = 'fish'
       task.worker = slot
@@ -1368,16 +1556,45 @@ export function apply(ctx) {
     return started
   }
 
-  function startTask(target, actor, cfg, instruction, { priority = false, brief = '' } = {}) {
+  function resolveStartFish(fishRef) {
+    const resolved = resolveFishReference(livePondWorkers(), fishRef)
+    if (!resolved.fish) {
+      const reason = resolved.error || `鱼塘里找不到「${fishRef}」这条鱼。`
+      return {
+        ok: false,
+        message: `${reason} 它可能已经偷偷跑了——归档后就不在鱼塘里了。请直接回复用户：那条鱼偷偷跑了，换一条吧；再从当前鱼塘名册里让用户挑一条活着的鱼。不要拿别的鱼顶包，也不要继续调用 start。`,
+      }
+    }
+    return { ok: true, fish: resolved.fish }
+  }
+
+  function startTask(
+    target,
+    actor,
+    cfg,
+    instruction,
+    { priority = false, brief = '', fish = '' } = {},
+  ) {
     const prepared = validateStart(target, actor, cfg, instruction)
     if (!prepared.ok) return prepared
+    const fishRef = String(fish || '').trim()
+    let targetFish = null
+    if (fishRef) {
+      const resolved = resolveStartFish(fishRef)
+      if (!resolved.ok) return resolved
+      targetFish = resolved.fish
+    }
     trimIdleWorkers(cfg)
     if (!priority) pumpQueue()
     const room = roomKey(target)
-    const pondFull = freeFishSlots(cfg).length === 0
     const perChatFull =
       activeTasks().filter((task) => task.room === room).length >= cfg.maxPerChat
-    const canStart = !pondFull && !perChatFull
+    const pondFull = freeFishSlots(cfg).length === 0
+    const canStart = targetFish
+      ? !perChatFull && !usedFishSlots().has(Number(targetFish.slot))
+      : !perChatFull &&
+        pondFull === false &&
+        freeFishSlots(cfg, '', { respectReserved: true }).length > 0
     const id = String(nextId++)
     const userBrief =
       String(brief || '')
@@ -1397,7 +1614,13 @@ export function apply(ctx) {
       brief: userBrief,
       worker: 0,
       workerKind: 'fish',
-      askedAt: pondFull ? Date.now() : 0,
+      workerAdult: '',
+      preferredWorker: targetFish ? Number(targetFish.slot) : 0,
+      preferredFishLabel: targetFish
+        ? String(targetFish.adult || fishLabel(targetFish.slot))
+        : '',
+      grewTo: '',
+      askedAt: !targetFish && pondFull ? Date.now() : 0,
       state: canStart ? 'starting' : 'queued',
       preset: cfg.preset,
       createdAt: Date.now(),
@@ -1411,7 +1634,12 @@ export function apply(ctx) {
     }
     tasks.set(id, task)
     if (canStart) {
-      task.worker = chooseFishSlot(task, cfg)
+      if (targetFish) {
+        task.worker = Number(targetFish.slot)
+        task.workerAdult = String(targetFish.adult || '')
+      } else {
+        task.worker = chooseFishSlot(task, cfg, { respectReserved: true })
+      }
       launchTask(task, cfg)
     } else {
       persist()
@@ -1656,6 +1884,18 @@ export function apply(ctx) {
     const ahead = position > 1 ? `，前面还有 ${position - 1} 个排队的` : ''
     const now = running ? `现在先忙 ${running}` : '现在鱼塘满了'
     const brief = task.brief || summarizeBrief(task.instruction)
+    const targetSlot = Number(task.preferredWorker || 0)
+    if (targetSlot) {
+      const fish = task.preferredFishLabel || fishLabel(targetSlot)
+      const fishBusy = usedFishSlots().has(targetSlot)
+      if (fishBusy) {
+        return `用户点名让「${fish}」接这活，但它现在正忙，这条先排在它后面：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话告诉用户：已经给「${fish}」排上了，等它收工就自动接上；不要拿别的鱼顶包，不要自己改派，也不要只回“排队了”。`
+      }
+      return `用户点名让「${fish}」接这活，但这个聊天的友谊鱼群满了，这条先排着：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话告诉用户：已经给「${fish}」排上了，等这个聊天腾出名额就交给它；不要拿别的鱼顶包，不要自己改派，也不要只回“排队了”。`
+    }
+    if (!pondFull && freeFishSlots(cfg, task.id, { respectReserved: true }).length === 0) {
+      return `鱼塘里有鱼被点名排着了，这条先排着队：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话告诉用户：前面有鱼被点名等着，这条暂时排在后面，等轮到就会接上；不要贴完整任务书，然后继续聊天。`
+    }
     if (!pondFull) {
       return `这个聊天自己的鱼苗都忙着呢，先排着队：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话说清现在先忙什么、这条在排队，前面的结束会自动开始；不要只回“好的”或“排队了”，也不要贴完整任务书，然后继续聊天，不要等待或轮询。`
     }
@@ -1663,7 +1903,7 @@ export function apply(ctx) {
       const fish = taskWorkerPhrase(roomFish[0])
       return `鱼塘鱼苗不够用了，这条先排在${fish}后面：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话自然告诉用户：鱼塘满了，这条先排在${fish}后面，等它空出来会自动接上；如果用户想马上开始，可以问要不要加一条鱼苗（只有主人能加）。不要只回“排队了”，不要自己调 add_fish，也不要贴完整任务书，然后继续聊天，不要等待或轮询。`
     }
-    return `鱼塘的 ${cfg.maxRunning} 条鱼苗都被别的主聊天占用了，当前聊天在鱼塘里没有鱼苗可用，这条先排队：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话告诉用户现在鱼塘满了，并询问用户怎么选：等鱼苗空出来、加一条鱼苗（调大鱼脑容量，只有主人能加），还是临时丢给小虾米（临时窗口，每次使用都要主人确认）。不要只回“排队了”，不要自己调 add_fish 或 shrimp，也不要贴完整任务书；问完就继续聊天，不要等待或轮询。`
+    return `鱼塘的 ${cfg.maxRunning} 条鱼苗都被别的主聊天占用了，当前聊天在鱼塘里没有鱼苗可用，这条先排队：${brief}${ahead}；${now}。请立刻用当前人格、用一两句人话告诉用户现在鱼塘满了，并询问用户怎么选：等鱼苗空出来、加一条鱼苗（调大鱼塘繁荣度，只有主人能加），还是临时丢给小虾米（临时窗口，每次使用都要主人确认）。不要只回“排队了”，不要自己调 add_fish 或 shrimp，也不要贴完整任务书；问完就继续聊天，不要等待或轮询。`
   }
 
   function performReplace(actor, target, cfg, ref, all, instruction, brief = '') {
@@ -1743,7 +1983,8 @@ export function apply(ctx) {
       `仅主人可用：${cfg.ownerOnly ? '是' : '否'}（发送者权限等级 ${Number(session.authority) || 0}）`,
       access.allowed ? '当前用户 / 会话：允许使用' : `当前用户 / 会话：不允许（${access.reason}）`,
       `鱼塘：${cfg.maxRunning} 条鱼苗，${usedFishSlots().size} 条占用，${freeFishSlots(cfg).length} 条空闲；小虾米 ${shrimp ? '使用中' : '空闲'}`,
-      `单聊天上限：${cfg.maxPerChat} 条鱼苗`,
+      `友谊鱼群：${cfg.maxPerChat} 条鱼苗`,
+      `鱼苗长大线：${cfg.growAfterTasks} 单`,
       `超时：${cfg.timeoutMinutes} 分钟`,
       `干活目录：${cfg.workdir ? '已配置（在插件面板里查看）' : '未设置（当前运行用户主目录）'}`,
       `Preset：${cfg.preset}`,
@@ -1770,10 +2011,15 @@ export function apply(ctx) {
       )
     )
       return ''
-    return taskBoard(
+    const roster = fishRoster(livePondWorkers(), [...tasks.values()], {
+      growAfterTasks: cfg.growAfterTasks,
+      room,
+    })
+    const board = taskBoard(
       [...tasks.values()].filter((task) => task.room === room),
       { now: Date.now() },
     )
+    return [roster, board].filter(Boolean).join('\n')
   })
 
   ctx.command('dry <task:text>')
@@ -1883,7 +2129,10 @@ export function apply(ctx) {
     const room = roomKey(target)
     const action = String(args.action || '')
     if (action === 'start') {
-      const started = startTask(target, actor, current, args.task, { brief: args.brief })
+      const started = startTask(target, actor, current, args.task, {
+        brief: args.brief,
+        fish: args.fish,
+      })
       if (!started.ok) return started
       queueStartBriefing(started.task, started.queued ? 'queued' : 'started')
       if (started.queued) {
@@ -1946,7 +2195,7 @@ export function apply(ctx) {
     }
     if (action === 'add_fish') {
       if (actor.authority < 5) {
-        return { ok: false, message: '加鱼苗会调大整个插件的鱼脑容量，只有 Aurabot 主人能操作。' }
+        return { ok: false, message: '加鱼苗会调大整个插件的鱼塘繁荣度，只有 Aurabot 主人能操作。' }
       }
       const queued = allRows(room).filter((task) => task.state === 'queued')
       const askedAt = queued.reduce((latest, task) => Math.max(latest, Number(task.askedAt) || 0), 0)
@@ -1963,13 +2212,13 @@ export function apply(ctx) {
       try {
         ctx.updateConfig({ maxRunning: current.maxRunning + 1 })
       } catch (error) {
-        return { ok: false, message: `调大鱼脑容量失败：${errorText(error)}` }
+        return { ok: false, message: `调大鱼塘繁荣度失败：${errorText(error)}` }
       }
       const after = settingsFor(target).maxRunning
       if (after <= current.maxRunning) {
         return {
           ok: false,
-          message: '鱼脑容量没有生效，可能是当前机器人单独覆盖了配置；请让主人到插件面板手动调大「鱼脑容量」。',
+          message: '鱼塘繁荣度没有生效，可能是当前机器人单独覆盖了配置；请让主人到插件面板手动调大「鱼塘繁荣度」。',
         }
       }
       const started = pumpQueue(room)

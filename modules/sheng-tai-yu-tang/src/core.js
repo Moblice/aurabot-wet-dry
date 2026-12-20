@@ -1,5 +1,7 @@
 /** Pure helpers shared by the plugin and its tests. */
 
+import { CUTE_FISH_NAMES, FISH_SPECIES } from './fish-names.js'
+
 export const ACTIVE_STATES = new Set(['starting', 'running'])
 export const OPEN_STATES = new Set(['starting', 'running', 'paused', 'queued'])
 
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS = {
   blacklist: [],
   maxRunning: 2,
   maxPerChat: 1,
+  growAfterTasks: 20,
   timeoutMinutes: 30,
   workdir: '',
   preset: 'aurabot-subagent',
@@ -69,6 +72,12 @@ export function normalizeSettings(raw) {
     blacklist: normalizeList(value.blacklist),
     maxRunning: clampInteger(value.maxRunning, DEFAULT_SETTINGS.maxRunning, 1, 100),
     maxPerChat: clampInteger(value.maxPerChat, DEFAULT_SETTINGS.maxPerChat, 1, 100),
+    growAfterTasks: clampInteger(
+      value.growAfterTasks,
+      DEFAULT_SETTINGS.growAfterTasks,
+      1,
+      10000,
+    ),
     timeoutMinutes: clampInteger(
       value.timeoutMinutes,
       DEFAULT_SETTINGS.timeoutMinutes,
@@ -206,18 +215,98 @@ export function fishLabel(slot) {
 export function taskWorkerLabel(task) {
   if (!task) return ''
   if (task.workerKind === 'shrimp') return '小虾米'
+  if (task.workerAdult) return task.workerAdult
+  if (!task.worker && task.preferredFishLabel) return task.preferredFishLabel
   return fishLabel(task.worker)
 }
 
 export function taskWorkerPhrase(task) {
   if (!task) return ''
   if (task.workerKind === 'shrimp') return '小虾米'
+  if (task.workerAdult) return task.workerAdult
+  if (!task.worker && task.preferredFishLabel) return task.preferredFishLabel
   return task.worker ? `鱼塘${Number(task.worker)}号鱼苗` : ''
 }
 
 /** The DSH sidebar title is deliberately just the worker name, not the task. */
 export function taskSessionTitle(task) {
   return taskWorkerLabel(task) || '后台任务'
+}
+
+/**
+ * Roll a grown-up fish name from the ornamental-fish list. Archived windows do
+ * not participate in uniqueness, so callers pass only names live in the pond's
+ * workspace (plus the fish in the pond itself).
+ */
+export function makeAdultFishName(usedNames, random = Math.random) {
+  const used = usedNames instanceof Set ? usedNames : new Set(usedNames || [])
+  const candidates = []
+  for (const species of FISH_SPECIES) {
+    for (const cute of CUTE_FISH_NAMES) candidates.push(`${species}·${cute}`)
+  }
+  for (let attempt = 0; attempt < 128; attempt++) {
+    const candidate = candidates[Math.floor(random() * candidates.length)]
+    if (candidate && !used.has(candidate)) return candidate
+  }
+  const available = candidates.filter((candidate) => !used.has(candidate))
+  if (available.length) return available[Math.floor(random() * available.length)]
+  const base = candidates[Math.floor(random() * candidates.length)]
+  for (let suffix = 2; suffix < 100_000; suffix++) {
+    const candidate = `${base}·${suffix}`
+    if (!used.has(candidate)) return candidate
+  }
+  return `${base}·${Date.now()}`
+}
+
+export function fishReferenceMatches(fish, ref) {
+  if (!fish) return false
+  const query = normalizeReference(ref, true)
+  if (!query) return false
+  const haystack = normalizeReference(
+    `${fish.adult || ''} ${fishLabel(fish.slot)} 鱼塘${fish.slot}号鱼苗 ${fish.slot}号鱼苗`,
+    true,
+  )
+  return haystack.includes(query)
+}
+
+export function resolveFishReference(fishes, ref) {
+  const rows = [...(fishes || [])]
+  const value = String(ref ?? '').trim()
+  if (!value) return { fish: null, error: '', matches: [] }
+  if (!rows.length) {
+    return { fish: null, error: '鱼塘里现在没有可用的鱼。', matches: [] }
+  }
+  const query = normalizeReference(value, true)
+  const id = parseTaskId(value)
+  if (id) {
+    const bySlot = rows.filter((fish) => String(fish.slot) === id)
+    if (bySlot.length === 1) return { fish: bySlot[0], error: '', matches: bySlot }
+  }
+  const exact = rows.filter((fish) => {
+    if (!query) return false
+    const adult = normalizeReference(fish.adult || '', true)
+    const base = normalizeReference(fishLabel(fish.slot), true)
+    const phrase = normalizeReference(`鱼塘${fish.slot}号鱼苗`, true)
+    const numberPhrase = normalizeReference(`${fish.slot}号鱼苗`, true)
+    return query === adult || query === base || query === phrase || query === numberPhrase
+  })
+  if (exact.length === 1) return { fish: exact[0], error: '', matches: exact }
+  const matches = (exact.length ? exact : rows).filter((fish) =>
+    fishReferenceMatches(fish, value),
+  )
+  if (matches.length === 1) return { fish: matches[0], error: '', matches }
+  if (matches.length === 0) {
+    return { fish: null, error: `鱼塘里找不到「${value}」这条鱼。`, matches: [] }
+  }
+  const names = matches
+    .slice(0, 6)
+    .map((fish) => fish.adult || fishLabel(fish.slot))
+    .join('、')
+  return {
+    fish: null,
+    error: `「${value}」匹配到多条鱼：${names}。请说得更具体些。`,
+    matches,
+  }
 }
 
 /** Human-readable sender identity; never assume the platform is QQ. */
@@ -285,8 +374,10 @@ export function taskReferenceMatches(task, ref) {
   }
   const query = normalizeReference(ref, true)
   if (!query) return false
+  const baseFish = fishLabel(task.worker)
+  const baseFishPhrase = task.worker ? `鱼塘${Number(task.worker)}号鱼苗` : ''
   const haystack = normalizeReference(
-    `${task.instruction || ''} ${task.brief || ''} ${task.label || ''} ${task.userName || ''} ${taskWorkerLabel(task)} ${taskWorkerPhrase(task)}`,
+    `${task.instruction || ''} ${task.brief || ''} ${task.label || ''} ${task.userName || ''} ${baseFish} ${baseFishPhrase} ${taskWorkerLabel(task)} ${taskWorkerPhrase(task)}`,
     true,
   )
   if (haystack.includes(query)) return true
@@ -430,6 +521,62 @@ export function taskBoard(tasks, options = {}) {
   return lines.join('\n')
 }
 
+/**
+ * A compact fishpond roster for the main chat: who is alive, what they are
+ * doing, and how close they are to growing up. Archived fish are intentionally
+ * absent; the prompt can tell the user that an absent fish has run away.
+ */
+export function fishRoster(workers, tasks, options = {}) {
+  const rows = [...(workers || [])]
+    .filter((worker) => worker && worker.slot)
+    .sort((a, b) => Number(a.slot) - Number(b.slot))
+  if (!rows.length) {
+    return [
+      '【生态鱼塘 · 鱼塘名册（系统资料，不是用户消息）】',
+      '- 鱼塘里现在没有可用的鱼苗。',
+      '用户点到以前见过的鱼时，它可能已经归档跑掉了；不要拿别的鱼顶包，回一句“那条鱼偷偷跑了，换一条吧”。',
+    ].join('\n')
+  }
+  const growAfter = Math.max(1, Number(options.growAfterTasks) || 20)
+  const openByWorker = new Map()
+  for (const task of tasks || []) {
+    if (!isOpenTask(task) || task.workerKind === 'shrimp' || !task.worker) continue
+    openByWorker.set(Number(task.worker), task)
+  }
+  const lines = ['【生态鱼塘 · 鱼塘名册（系统资料，不是用户消息）】']
+  for (const worker of rows) {
+    const base = fishLabel(worker.slot)
+    const adult = String(worker.adult || '').trim()
+    const done = Math.max(0, Number(worker.tasks) || 0)
+    const label = adult ? `${base}（现名：${adult}）` : base
+    const progress = adult ? `已完成 ${done} 单` : `已完成 ${done}/${growAfter} 单`
+    const task = openByWorker.get(Number(worker.slot))
+    if (task) {
+      const elsewhere = options.room && task.room && task.room !== options.room
+      if (elsewhere) {
+        const state = task.state === 'paused' ? '暂停着' : '正在忙'
+        lines.push(`- ${label}：${state}别的聊天；${progress}`)
+      } else {
+        const state =
+          task.state === 'paused'
+            ? '暂停着'
+            : task.state === 'queued'
+              ? '等着'
+              : '正在忙'
+        lines.push(
+          `- ${label}：${state}「${task.brief || summarizeBrief(task.instruction)}」；${progress}`,
+        )
+      }
+    } else {
+      lines.push(`- ${label}：闲着；${progress}`)
+    }
+  }
+  lines.push(
+    '用户点到一条名册里没有的鱼时，多半是已经归档跑掉了；不要拿别的鱼顶包，直接回一句“那条鱼偷偷跑了，换一条吧”，再从名册里让用户挑一条。',
+  )
+  return lines.join('\n')
+}
+
 export function startedReply(task) {
   const name = task.brief || summarizeBrief(task.instruction)
   const worker = taskWorkerPhrase(task)
@@ -517,7 +664,10 @@ export function directResultText(task) {
   const goal = task.brief || summarizeBrief(task.instruction)
   const result = task.result || task.detail || '（没有返回文字结果）'
   const worker = taskWorkerLabel(task) || '后台任务'
-  return `【生态鱼塘】${worker} ${status}\n任务：${goal}\n${result}`
+  const grown = task.grewTo
+    ? `\n鱼塘喜讯：${task.worker ? fishLabel(task.worker) : '这条鱼'} 长大了，现在叫「${task.grewTo}」。`
+    : ''
+  return `【生态鱼塘】${worker} ${status}\n任务：${goal}\n${result}${grown}`
 }
 
 export function mainResultNote(task) {

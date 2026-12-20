@@ -5,14 +5,17 @@ import {
   directResultText,
   filterEntryMatches,
   filterOverlapKeys,
+  fishRoster,
   formatStatus,
   formatDuration,
   isActiveTask,
   isOpenTask,
+  makeAdultFishName,
   normalizeSettings,
   parseTaskId,
   pluginAccess,
   queuedReply,
+  resolveFishReference,
   resolveTaskReference,
   replyDescribesTask,
   replyShowsQueued,
@@ -164,6 +167,7 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
     maxRunning: 999,
     maxPerChat: 0,
     timeoutMinutes: 10,
+    growAfterTasks: 99999,
     reuseSession: false,
     wakeMain: 0,
     ownerOnly: false,
@@ -174,6 +178,7 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
   assert.deepEqual(cfg.blacklist, ['x'])
   assert.equal(cfg.maxRunning, 100)
   assert.equal(cfg.maxPerChat, 1)
+  assert.equal(cfg.growAfterTasks, 10000)
   assert.equal(cfg.timeoutMinutes, 10)
   assert.equal(cfg.reuseSession, false)
   assert.equal(cfg.wakeMain, true)
@@ -182,6 +187,7 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
   assert.equal('minAuthority' in cfg, false)
   assert.equal('maxResultChars' in cfg, false)
   assert.equal(normalizeSettings({}).ownerOnly, true)
+  assert.equal(normalizeSettings({}).growAfterTasks, 20)
 })
 
 test('task ids accept an optional # prefix and reject other text', () => {
@@ -410,9 +416,67 @@ test('worker labels distinguish fish fry, shrimp and platform users', () => {
   assert.equal(taskWorkerPhrase({ workerKind: 'shrimp' }), '小虾米')
   assert.equal(taskWorkerLabel({}), '')
   assert.equal(
+    taskWorkerLabel({ worker: 4, workerKind: 'fish', workerAdult: '孔雀鱼·小桃' }),
+    '孔雀鱼·小桃',
+  )
+  assert.equal(
+    taskSessionTitle({ worker: 4, workerKind: 'fish', workerAdult: '孔雀鱼·小桃' }),
+    '孔雀鱼·小桃',
+  )
+  assert.equal(
+    taskWorkerLabel({ worker: 0, workerKind: 'fish', preferredFishLabel: '#4鱼苗' }),
+    '#4鱼苗',
+  )
+  assert.equal(
     taskUserLabel({ target: { platform: 'telegram' }, user: '42', userName: 'Bob' }),
     'telegram Bob（42）',
   )
+})
+
+test('adult fish names use the ornamental-fish list and skip live names', () => {
+  const first = makeAdultFishName(new Set(), () => 0)
+  assert.match(first, /^[^·]+·[^·]+$/u)
+  const second = makeAdultFishName(new Set([first]), () => 0)
+  assert.notEqual(second, first)
+  assert.match(second, /^[^·]+·[^·]+$/u)
+})
+
+test('fish references resolve by slot, base name and grown name', () => {
+  const fishes = [
+    { slot: 1, adult: '' },
+    { slot: 2, adult: '孔雀鱼·小桃' },
+  ]
+  assert.equal(resolveFishReference(fishes, '#2鱼苗').fish.slot, 2)
+  assert.equal(resolveFishReference(fishes, '2号鱼苗').fish.slot, 2)
+  assert.equal(resolveFishReference(fishes, '孔雀鱼·小桃').fish.slot, 2)
+  assert.equal(resolveFishReference(fishes, '小桃').fish.slot, 2)
+  const missing = resolveFishReference(fishes, '#9鱼苗')
+  assert.equal(missing.fish, null)
+  assert.match(missing.error, /找不到/u)
+})
+
+test('fish roster shows growth progress, adult names and the runaway rule', () => {
+  const roster = fishRoster(
+    [
+      { slot: 1, tasks: 2, adult: '' },
+      { slot: 2, tasks: 20, adult: '孔雀鱼·小桃' },
+    ],
+    [
+      {
+        id: '1',
+        worker: 1,
+        workerKind: 'fish',
+        state: 'running',
+        brief: '整理蓝鲸计划',
+        instruction: '整理蓝鲸计划',
+        room: 'room-a',
+      },
+    ],
+    { growAfterTasks: 20, room: 'room-a' },
+  )
+  assert.match(roster, /#1鱼苗：正在忙「整理蓝鲸计划」；已完成 2\/20 单/u)
+  assert.match(roster, /#2鱼苗（现名：孔雀鱼·小桃）：闲着；已完成 20 单/u)
+  assert.match(roster, /偷偷跑了/u)
 })
 
 test('fallback briefs extract the first natural clause without truncation markers', () => {
@@ -465,6 +529,18 @@ test('results are not clipped and direct results use the human brief', () => {
   assert.match(direct, /任务：检查 README/u)
   assert.ok(direct.includes(text))
   assert.doesNotMatch(direct, /已截断/u)
+  const grown = directResultText({
+    id: '4',
+    worker: 3,
+    workerKind: 'fish',
+    workerAdult: '孔雀鱼·小桃',
+    grewTo: '孔雀鱼·小桃',
+    state: 'completed',
+    instruction: '检查 README',
+    brief: '检查 README',
+    result: '完成',
+  })
+  assert.match(grown, /鱼塘喜讯：#3鱼苗 长大了，现在叫「孔雀鱼·小桃」/u)
   assert.equal(taskName({ instruction: '  一段\n文字  ' }), '一段 文字')
   assert.equal(formatDuration(65_000), '1 分 5 秒')
 })
