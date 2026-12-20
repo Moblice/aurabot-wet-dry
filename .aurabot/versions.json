@@ -1,10 +1,10 @@
 {
-  "@moblice/gan-shi-fen-li": {
-    "version": "1.6.0",
+  "@moblice/sheng-tai-yu-tang": {
+    "version": "1.0.0",
     "artifact": {
-      "url": "https://github.com/Moblice/aurabot-wet-dry/releases/download/moblice-gan-shi-fen-li-v1.6.0/moblice-gan-shi-fen-li-v1.6.0.zip",
-      "sha256": "e5737ae6e7763320e68bdb163da0c7a8e10752685dffbf4f53f369df368e2240",
-      "size": 45615
+      "url": "https://github.com/Moblice/aurabot-wet-dry/releases/download/moblice-sheng-tai-yu-tang-v1.0.0/moblice-sheng-tai-yu-tang-v1.0.0.zip",
+      "sha256": "e5a7e1ebd25d9c5f4a15a8ef52ca708598ca4a8dd8cbea4f9e5e1c527b2cbe7d",
+      "size": 47089
     }
   }
 }
