@@ -1,10 +1,10 @@
 {
   "@moblice/sheng-tai-yu-tang": {
-    "version": "1.0.1",
+    "version": "1.1.0",
     "artifact": {
-      "url": "https://github.com/Moblice/aurabot-wet-dry/releases/download/moblice-sheng-tai-yu-tang-v1.0.1/moblice-sheng-tai-yu-tang-v1.0.1.zip",
-      "sha256": "e03d805769b0f0c3ed3b0257d72dce96ea7e5960513875197c08e1d279c15830",
-      "size": 39918
+      "url": "https://github.com/Moblice/aurabot-wet-dry/releases/download/moblice-sheng-tai-yu-tang-v1.1.0/moblice-sheng-tai-yu-tang-v1.1.0.zip",
+      "sha256": "3264a19fa5ed0e8fd668a6efd2a8b60be07a821925639422f34be6315ad42ca8",
+      "size": 46285
     }
   }
 }
