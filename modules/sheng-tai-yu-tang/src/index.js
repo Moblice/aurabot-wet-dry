@@ -44,7 +44,7 @@ import {
 } from './core.js'
 
 export const name = '生态鱼塘'
-export const version = '1.2.0'
+export const version = '1.2.1'
 export const description = '生态鱼塘：主聊天负责唠嗑，鱼塘负责干活。'
 export const toolNames = ['dry_task']
 export const toolSummary =
@@ -224,6 +224,8 @@ const BACKGROUND_RULE = `## 生态鱼塘 · 后台任务
 - 收到「生态鱼塘 · 后台任务结果」时，把它当作已经结束的后台结果，用当前人格、聊天口吻概括告诉用户即可（通常 1～3 句，只讲结果和重要信息），不要再次派同一个任务，也不要原样贴出任务书、JSON 或内部截断字样。
 - 如果当前工具列表里没有 \`aura-tool-dry_task\`，不要尝试派后台，也不要用其它工具冒充已派发。
 - 如果调用 \`aura-tool-dry_task\` 得到 unknown tool 或“工具暂时不可用”，不要假装派发成功，也不要换用其它工具或反复用 load_tools 试。这是聊天框架这一轮没把工具接上，不是任务判断或鱼塘满了。不要只说“再发一次就能接单”；直接用当前人格如实说明这次没接上，并给出兜底：请对方发送 \`/dry 具体任务\`（把原任务填进去）来派活；要查、停、暂停或继续时可用 \`/dry-status\`、\`/dry-stop\` 等指令。不要编造任务已开始，也不要让用户反复重发同一句话。`
+
+const POND_PRIORITY_NOTE = `【生态鱼塘优先规则】只要本轮工具列表里有 \`aura-tool-dry_task\`，下载文件或安装包、跑脚本、处理文件、查长资料、多步分析等需要等待或会拖住聊天的活儿，一律先用 \`aura-tool-dry_task\` 的 \`start\` 交给鱼塘；即使你觉得“顺手就能干完”，也不要自己直接下载或跑命令，不要改用 \`aura-tool-task\` 或其它委派工具。这条优先于本轮附注里用 \`aura-tool-task\` 派活的一般说明。工具没接上就如实说明，并让用户用 \`/dry 具体任务\` 兜底；闲聊和一两句能答完的事不用派。`
 
 function errorText(error) {
   return String(error?.message || error || '未知错误')
@@ -2017,6 +2019,12 @@ export function apply(ctx) {
   // access by itself; the tool factory and execute re-check the current turn.
   ctx.prompt.section('pond-rules', (where) =>
     ['private', 'group'].includes(where?.target?.type) ? BACKGROUND_RULE : '',
+  )
+  // Aurabot 的标准 Agent Preset 把 persona 注册为 complete: true，DSH 的
+  // complete section 会独占系统提示，ctx.prompt.section 因而进不了模型。
+  // 保留 section 以符合 V2 接口，同时用 turn 下发一条关键优先级提醒。
+  ctx.prompt.turn('pond-priority', (where) =>
+    promptContextAllowed(where) ? POND_PRIORITY_NOTE : '',
   )
   ctx.on('before-send', appendStartBriefing)
 

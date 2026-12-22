@@ -41,7 +41,7 @@ function mockContext() {
     reuseSession: true,
     wakeMain: true,
   }
-  const prompts = { section: new Map(), context: new Map(), appended: [] }
+  const prompts = { section: new Map(), context: new Map(), turn: new Map(), appended: [] }
   const harnessReads = []
   const events = new Map()
   let toolFactory
@@ -93,6 +93,10 @@ function mockContext() {
         prompts.context.set(id, entry)
         return () => {}
       },
+      turn(id, entry) {
+        prompts.turn.set(id, entry)
+        return () => {}
+      },
       append(chatId, text) {
         prompts.appended.push({ chatId, text })
         return () => {}
@@ -129,6 +133,7 @@ test('plugin publishes through ctx.prompt and keeps ctx.tool per turn', async ()
 
     assert.ok(harness.prompts.section.has('pond-rules'))
     assert.ok(harness.prompts.context.has('pond-board'))
+    assert.ok(harness.prompts.turn.has('pond-priority'))
     assert.doesNotMatch(harness.harnessReads.join(','), /agents/u)
 
     const { factory, names } = harness.tool()
@@ -163,14 +168,19 @@ test('plugin publishes through ctx.prompt and keeps ctx.tool per turn', async ()
 
     const rules = harness.prompts.section.get('pond-rules')
     const board = harness.prompts.context.get('pond-board')
+    const priority = harness.prompts.turn.get('pond-priority')
     assert.equal(typeof rules, 'function')
     assert.equal(typeof board, 'function')
+    assert.equal(typeof priority, 'function')
     assert.match(rules(ownerWhere()), /生态鱼塘/u)
     // The fixed rule stays in the system prompt; the current-turn tool check
     // still hides the tool from the ordinary member.
     assert.match(rules(ordinary), /生态鱼塘/u)
     assert.equal(board(ordinary), '')
     assert.equal(typeof board(ownerWhere()), 'string')
+    assert.match(priority(ownerWhere()), /优先规则/u)
+    assert.match(priority(ownerWhere()), /不要自己直接下载/u)
+    assert.equal(priority(ordinary), '')
   } finally {
     for (const callback of harness.events.get('dispose') || []) callback()
     harness.dispose()
