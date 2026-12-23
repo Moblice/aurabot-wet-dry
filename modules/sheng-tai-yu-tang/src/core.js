@@ -1,5 +1,7 @@
 /** Pure helpers shared by the plugin and its tests. */
 
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { CUTE_FISH_NAMES, FISH_SPECIES } from './fish-names.js'
 
 export const ACTIVE_STATES = new Set(['starting', 'running'])
@@ -31,6 +33,8 @@ export const DEFAULT_SETTINGS = {
   preset: 'aurabot-subagent',
   reuseSession: true,
   wakeMain: true,
+  groupDispatch: 'auto',
+  stockFish: true,
 }
 
 /** Build the same room key AuraBot uses for a chat target. */
@@ -91,6 +95,10 @@ export function normalizeSettings(raw) {
         : DEFAULT_SETTINGS.preset,
     reuseSession: value.reuseSession !== false,
     wakeMain: value.wakeMain !== false,
+    stockFish: value.stockFish !== false,
+    groupDispatch: ['auto', 'always', 'off'].includes(value.groupDispatch)
+      ? value.groupDispatch
+      : DEFAULT_SETTINGS.groupDispatch,
   }
 }
 
@@ -680,6 +688,16 @@ export function queuedReply(task, { active = [], position = 0, reason = 'pond', 
   return `好，${lead}：${name}\n${ahead}${now}，前面的结束会自动开始，不用你再喊；不想等就说停掉它。`
 }
 
+export function groupStartedReply(task) {
+  const name = task.brief || summarizeBrief(task.instruction)
+  return `好，我先看看：${name}\n有结果我回来告诉你。`
+}
+
+export function groupQueuedReply(task) {
+  const name = task.brief || summarizeBrief(task.instruction)
+  return `好，这个有点慢，回头告诉你。\n${name}`
+}
+
 function compact(value) {
   return String(value ?? '')
     .toLowerCase()
@@ -707,6 +725,10 @@ export function replyShowsQueued(reply) {
   return /(排队|排上|排着|等着|稍等|等.{0,8}(?:完|结束|空出|腾出)|先.{0,12}(?:忙|处理|完成|做完)|轮到|自动(?:开始|接着|继续))/u.test(
     String(reply ?? ''),
   )
+}
+
+export function replyShowsDelayed(reply) {
+  return /(回头|慢|稍后|稍等|等会儿?|一会儿|待会儿?|晚点|过会儿?)/u.test(String(reply ?? ''))
 }
 
 export function resumedReply(task) {
@@ -754,4 +776,102 @@ export function mainResultNote(task) {
   const result = task.result || task.detail || '（没有返回文字结果）'
   const worker = taskWorkerLabel(task) || ''
   return { goal, result, status, worker }
+}
+
+/**
+ * Group chats must never expose the internal worker/fish-pond arrangement.
+ * These helpers keep tool replies and the direct-send fallback free of terms
+ * such as 鱼苗 / 鱼塘 / 小虾米 / 后台任务 / 子会话 / 排队.
+ */
+export const GROUP_INTERNAL_RE = /(?:鱼苗|鱼塘|小虾米|后台任务|子会话|排队)/u
+
+export function groupToolText(text) {
+  return String(text ?? '')
+    .replace(/(?:鱼塘)?\s*[#＃]?\d+\s*号?鱼苗/gu, '这件事')
+    .replace(/小虾米/gu, '临时安排')
+    .replace(/鱼塘/gu, '这边')
+    .replace(/后台任务/gu, '任务')
+    .replace(/子会话/gu, '处理')
+    .replace(/鱼苗/gu, '这件事')
+    .replace(/排队/gu, '稍候')
+}
+
+export function groupStartedToolMessage(task) {
+  const brief = task.brief || summarizeBrief(task.instruction)
+  return `已经收到。请用当前人格自然回一句（例如“我去看看，回头告诉你”），只讲要做什么和关键对象/文件：${brief}。不要提任何内部安排、编号或等待顺序，也不要贴任务书、JSON 或内部字样；如果刚才已经自然回过，就不用重复。然后继续聊天，不要等待或轮询。`
+}
+
+export function groupQueuedToolMessage(task) {
+  const brief = task.brief || summarizeBrief(task.instruction)
+  return `这件事会慢一点。请用当前人格用一句人话告诉对方：这个有点慢，回头告诉你。不要提任何内部安排、编号或等待顺序，也不要贴任务书、JSON 或内部字样。给用户看的简述：${brief}。然后继续聊天，不要等待或轮询。`
+}
+
+export function groupReplacedToolMessage(task) {
+  const brief = task.brief || summarizeBrief(task.instruction)
+  return `已经收到，之前那件先不做了。请用当前人格自然地告诉对方换成这件要做什么：${brief}。不要提任何内部安排、编号或等待顺序，也不要贴任务书、JSON 或内部字样。然后继续聊天。`
+}
+
+export function groupResultText(task) {
+  const status = STATE_LABELS[task.state] || task.state
+  const goal = task.brief || summarizeBrief(task.instruction)
+  const result = task.result || task.detail || '（没有返回文字结果）'
+  if (task.state === 'completed') return `「${goal}」有结果了：${result}`
+  return `「${goal}」这次没做完（${status}）：${result}`
+}
+
+/**
+ * Last-resort rewrite for an outbound group message that still mentions the
+ * internal arrangement. Ordinary group chat about real fish is untouched
+ * because callers only invoke this while a dispatch/result notice is active.
+ */
+export function sanitizeGroupText(value) {
+  const text = String(value ?? '')
+  if (!GROUP_INTERNAL_RE.test(text)) return text
+  const lines = text.split('\n')
+  const out = []
+  for (const line of lines) {
+    if (!GROUP_INTERNAL_RE.test(line)) {
+      out.push(line)
+      continue
+    }
+    if (/(长大了|喜讯|长得|观赏鱼)/u.test(line)) continue
+    let replacement = '我去看看，回头告诉你。'
+    if (/(排队|排上|排着|满了|前面还有|等.{0,4}(?:空|忙完|结束|完成)|稍候)/u.test(line)) {
+      replacement = '这个有点慢，回头告诉你。'
+    } else if (/(停掉|停止|取消|暂停|不做了|换掉|替换|别做)/u.test(line)) {
+      replacement = '那个先不做了。'
+    }
+    if (out[out.length - 1] !== replacement) out.push(replacement)
+  }
+  const cleaned = out.join('\n').trim()
+  return cleaned || '这个有点慢，回头告诉你。'
+}
+
+/**
+ * Locate persisted DSH session directories under `<DSH_HOME>/sessions`.
+ * Returned ids are the directory names (for example `session-<uuid>`), which
+ * are the same ids used by the workspace ledger and the session controller.
+ */
+export function findSessionDirectories(root, options = {}) {
+  const found = []
+  const maxDepth = Number.isInteger(options.maxDepth) ? options.maxDepth : 2
+  const visit = (dir, depth) => {
+    let entries = []
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const path = join(dir, entry.name)
+      if (/^session-[A-Za-z0-9-]+$/u.test(entry.name)) {
+        found.push({ id: entry.name, path })
+        continue
+      }
+      if (depth < maxDepth) visit(path, depth + 1)
+    }
+  }
+  visit(root, 0)
+  return found
 }

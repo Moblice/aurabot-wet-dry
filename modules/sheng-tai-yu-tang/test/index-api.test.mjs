@@ -6,6 +6,7 @@ import test from 'node:test'
 import { apply } from '../src/index.js'
 
 const target = { platform: 'qq', botId: 'bot-1', type: 'private', id: '10001' }
+const groupTarget = { platform: 'qq', botId: 'bot-1', type: 'group', id: '792670466' }
 
 function ownerWhere() {
   return {
@@ -20,6 +21,23 @@ function ownerWhere() {
     },
     sourceMessage: (id) =>
       id === 'm-1' ? { userId: '10001', authority: 5, text: '派个活' } : undefined,
+    actors: () => ['10001'],
+  }
+}
+
+function groupWhere() {
+  return {
+    target: groupTarget,
+    sessionId: 'session-g',
+    session: {
+      platformTurn: true,
+      userId: '10001',
+      userName: 'Owner',
+      authority: 5,
+      messageId: 'm-g1',
+    },
+    sourceMessage: (id) =>
+      id === 'm-g1' ? { userId: '10001', authority: 5, text: '去看看这个链接' } : undefined,
     actors: () => ['10001'],
   }
 }
@@ -40,8 +58,11 @@ function mockContext() {
     preset: 'aurabot-subagent',
     reuseSession: true,
     wakeMain: true,
+    groupDispatch: 'auto',
+    stockFish: true,
   }
   const prompts = { section: new Map(), context: new Map(), turn: new Map(), appended: [] }
+  const routes = new Map()
   const harnessReads = []
   const events = new Map()
   let toolFactory
@@ -110,12 +131,22 @@ function mockContext() {
       toolNames = names
       return () => {}
     },
+    server: {
+      post(path, handler) {
+        routes.set(path, handler)
+        return () => routes.delete(path)
+      },
+      async body(req) {
+        return req?.body || {}
+      },
+    },
   }
   return {
     ctx,
     dataDir,
     settings,
     prompts,
+    routes,
     harnessReads,
     events,
     tool: () => ({ factory: toolFactory, names: toolNames }),
@@ -181,6 +212,45 @@ test('plugin publishes through ctx.prompt and keeps ctx.tool per turn', async ()
     assert.match(priority(ownerWhere()), /优先规则/u)
     assert.match(priority(ownerWhere()), /不要自己直接下载/u)
     assert.equal(priority(ordinary), '')
+    assert.match(priority(ownerWhere()), /看链接/u)
+
+    // Group chats get their own rules and never see private fish naming.
+    const group = groupWhere()
+    assert.match(rules(group), /群聊接话规则/u)
+    assert.match(rules(group), /绝对不能出现/u)
+    assert.match(priority(group), /群聊规则/u)
+    assert.match(priority(group), /我先看看|我去看看/u)
+    assert.match(priority(group), /这个有点慢，回头告诉你/u)
+    assert.match(board(group), /群聊内部/u)
+
+    harness.settings.groupDispatch = 'off'
+    assert.match(priority(group), /自动派活已关闭/u)
+    const offStart = await factory(group)[0].execute({
+      action: 'start',
+      task: '查一下这个链接',
+      brief: '查一下这个链接',
+    })
+    assert.equal(offStart.ok, false)
+    assert.match(offStart.message, /自动派活已关闭/u)
+  } finally {
+    for (const callback of harness.events.get('dispose') || []) callback()
+    harness.dispose()
+  }
+})
+
+test('pond renovation route requires an explicit second confirmation', async () => {
+  const harness = mockContext()
+  try {
+    apply(harness.ctx)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const route = harness.routes.get('/renovate')
+    assert.equal(typeof route, 'function')
+    const unconfirmed = await route({ body: {} })
+    assert.equal(unconfirmed.ok, false)
+    assert.match(unconfirmed.message, /二次确认/u)
+    const confirmed = await route({ body: { confirm: true } })
+    assert.equal(confirmed.ok, false)
+    assert.match(confirmed.message, /workspaceRegistry/u)
   } finally {
     for (const callback of harness.events.get('dispose') || []) callback()
     harness.dispose()

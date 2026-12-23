@@ -1,13 +1,25 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
+  GROUP_INTERNAL_RE,
   actorAccess,
   directResultText,
   filterEntryMatches,
   filterOverlapKeys,
+  findSessionDirectories,
   fishRoster,
   formatStatus,
   formatDuration,
+  groupQueuedReply,
+  groupQueuedToolMessage,
+  groupReplacedToolMessage,
+  groupResultText,
+  groupStartedReply,
+  groupStartedToolMessage,
+  groupToolText,
   isActiveTask,
   isOpenTask,
   makeAdultFishName,
@@ -19,8 +31,10 @@ import {
   resolveTaskReference,
   resolveToolActor,
   replyDescribesTask,
+  replyShowsDelayed,
   replyShowsQueued,
   roomKeyOf,
+  sanitizeGroupText,
   startedReply,
   summarizeBrief,
   taskBoard,
@@ -257,10 +271,17 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
   assert.equal(cfg.wakeMain, true)
   assert.equal(cfg.ownerOnly, false)
   assert.equal(cfg.preset, 'aurabot-subagent')
+  assert.equal(cfg.groupDispatch, 'auto')
+  assert.equal(cfg.stockFish, true)
   assert.equal('minAuthority' in cfg, false)
   assert.equal('maxResultChars' in cfg, false)
   assert.equal(normalizeSettings({}).ownerOnly, true)
   assert.equal(normalizeSettings({}).growAfterTasks, 20)
+  assert.equal(normalizeSettings({ groupDispatch: 'off' }).groupDispatch, 'off')
+  assert.equal(normalizeSettings({ groupDispatch: 'always' }).groupDispatch, 'always')
+  assert.equal(normalizeSettings({ groupDispatch: 'bogus' }).groupDispatch, 'auto')
+  assert.equal(normalizeSettings({ stockFish: false }).stockFish, false)
+  assert.equal(normalizeSettings({}).stockFish, true)
 })
 
 test('task ids accept an optional # prefix and reject other text', () => {
@@ -616,4 +637,73 @@ test('results are not clipped and direct results use the human brief', () => {
   assert.match(grown, /鱼塘喜讯：#3鱼苗 长大了，现在叫「孔雀鱼·小桃」/u)
   assert.equal(taskName({ instruction: '  一段\n文字  ' }), '一段 文字')
   assert.equal(formatDuration(65_000), '1 分 5 秒')
+})
+
+function assertNoGroupInternal(text) {
+  const match = String(text).match(GROUP_INTERNAL_RE)
+  assert.equal(match, null, `不应出现内部字样 ${match?.[0]}：${text}`)
+}
+
+test('group replies and tool messages never expose the internal arrangement', () => {
+  const task = {
+    id: '8',
+    worker: 2,
+    workerKind: 'fish',
+    state: 'completed',
+    instruction: '查一下这个链接并整理结论',
+    brief: '查一下这个链接',
+    result: '链接可以打开，重点是三点。',
+  }
+  for (const text of [
+    groupStartedReply(task),
+    groupQueuedReply(task),
+    groupStartedToolMessage(task),
+    groupQueuedToolMessage(task),
+    groupReplacedToolMessage(task),
+    groupResultText(task),
+    groupToolText('鱼塘已经满了（1/1 条鱼苗在跑），#1鱼苗还在排队，小虾米和后台任务/子会话都不能提'),
+  ]) {
+    assertNoGroupInternal(text)
+  }
+  assert.match(groupStartedReply(task), /我先看看/u)
+  assert.match(groupQueuedReply(task), /这个有点慢，回头告诉你/u)
+  assert.match(groupResultText(task), /链接可以打开/u)
+  assert.match(groupResultText({ ...task, state: 'failed', result: '没打开' }), /没做完/u)
+})
+
+test('outbound group text rewrite removes internal words and keeps ordinary messages', () => {
+  assert.equal(sanitizeGroupText('今天吃什么？'), '今天吃什么？')
+  assert.equal(replyShowsDelayed('这个有点慢，回头告诉你'), true)
+  assert.equal(replyShowsDelayed('我去看看'), false)
+  const cleaned = sanitizeGroupText(
+    '好，我去看看。\n已经交给#1鱼苗了，在鱼塘里排队呢。\n鱼塘喜讯：#2鱼苗长大了。',
+  )
+  assertNoGroupInternal(cleaned)
+  assert.match(cleaned, /我去看看/u)
+  assert.match(cleaned, /这个有点慢，回头告诉你/u)
+  const replaced = sanitizeGroupText('已经停掉#1鱼苗了。')
+  assertNoGroupInternal(replaced)
+  assert.match(replaced, /先不做了/u)
+})
+
+test('pond renovation session lookup only returns DSH session directories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eco-sessions-test-'))
+  try {
+    const project = join(root, '--home-moblic--')
+    mkdirSync(join(project, 'session-11111111-1111-1111-1111-111111111111'), { recursive: true })
+    mkdirSync(join(project, 'session-22222222-2222-2222-2222-222222222222'), { recursive: true })
+    mkdirSync(join(project, 'not-a-session'), { recursive: true })
+    writeFileSync(join(project, 'session-33333333-3333-3333-3333-333333333333'), 'not a dir')
+    const found = findSessionDirectories(root)
+    assert.deepEqual(
+      found.map((row) => row.id).sort(),
+      [
+        'session-11111111-1111-1111-1111-111111111111',
+        'session-22222222-2222-2222-2222-222222222222',
+      ],
+    )
+    assert.ok(found.every((row) => row.path.startsWith(project)))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
