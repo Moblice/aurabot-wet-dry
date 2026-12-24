@@ -56,7 +56,7 @@ import {
 } from './core.js'
 
 export const name = '生态鱼塘'
-export const version = '1.2.2'
+export const version = '1.2.3'
 export const description = '生态鱼塘：主聊天负责唠嗑，鱼塘负责干活。'
 export const toolNames = ['dry_task']
 export const toolSummary =
@@ -117,7 +117,7 @@ export const usage = `鱼塘开张，聊天照旧。
 
 - **建议给 1～2 条鱼苗开启完全权限**：鱼苗会在本机下载、安装、读写文件、跑命令；在 DSH 里给常用的 1～2 条鱼苗窗口开启「完全访问 / 完全权限」（danger-full-access）并允许自动批准，干活才不容易被审批卡住。不需要每条都开，按信任程度来。
 - 主聊天继续陪你唠。遇到费时、费脑、又不该耽误正事的活儿，大模型会顺手丢进后台鱼塘，让一条鱼苗慢慢忙；普通闲聊不会去惊动鱼苗。
-- 鱼塘按「鱼塘繁荣度」养着一排 #1鱼苗、#2鱼苗……，常驻在 DSH 的「鱼塘」工作区。新装默认开启「投放鱼苗」：窗口多了自动归档到繁荣度对应的数量，少了自动补建；关闭后不主动投放/归档，只在派活时按需开窗口。有活就找空着的鱼苗，鱼塘满了先排队；暂停的鱼苗还占着坑，想腾位置就暂停或收工。
+- 鱼塘按「鱼塘繁荣度」养着一排 #1鱼苗、#2鱼苗……，常驻在 DSH 的「鱼塘」工作区。新装默认开启「投放鱼苗」：窗口多了自动归档到繁荣度对应的数量，少了自动补建；关闭后会归档空闲窗口、不再常驻投放，派活时仍按需打开窗口，任务结束后空闲窗口也会归档。有活就找空着的鱼苗，鱼塘满了先排队；暂停的鱼苗还占着坑，想腾位置就暂停或收工。
 - **群聊**：机器人像群友一样聊天、派活前先自然回一句（“我去看看”），群里绝不提鱼苗、鱼塘、小虾米、后台任务、子会话、排队或编号；满员或要等时只说“这个有点慢，回头告诉你”；结果回来后由当前人格自然转述。群聊派活强度可选 auto（默认）、always、off。
 - 鱼塘满了会先跟你商量：是让当前聊天的鱼苗加塞，往塘里再添一条鱼苗，还是实在等不及，临时请小虾米顶一下。添鱼苗和小虾米都得主人点头；小虾米每次出马都要重新问过。
 - 开局和收工都像聊天：告诉你活交给了几号鱼苗、在忙什么；结果回来，再由当前人格自然地说。不把任务书、验收标准或工具 JSON 甩你脸上。
@@ -208,7 +208,7 @@ const settingsSchema = Schema.object({
   stockFish: Schema.boolean()
     .default(DEFAULT_SETTINGS.stockFish)
     .title('投放鱼苗')
-    .description('默认开启：让鱼塘子会话窗口始终保持和「鱼塘繁荣度」一样的数量，多了自动归档、少了补建。关闭后不主动投放或归档，只在派活时按需打开鱼苗窗口。'),
+    .description('默认开启：让鱼塘子会话窗口始终保持和「鱼塘繁荣度」一样的数量，多了自动归档、少了补建。关闭后会归档空闲鱼苗窗口、不再常驻投放；派活时仍按需打开窗口，任务结束后空闲窗口也会归档。'),
 })
 
 const filterSchema = Schema.intersect([
@@ -829,6 +829,7 @@ export function apply(ctx) {
     ctx.logger.info(`生态鱼塘：任务 #${task.id} 结束（${state}）`)
     if (advance) trimIdleWorkers(settingsFor(task.target))
     const started = advance ? pumpQueue(task.room) : []
+    if (advance && settingsFor(task.target).stockFish === false) archiveIdleFishWorkers()
     if (notify && alive()) {
       void announce(task, run, started).catch((error) => {
         ctx.logger.warn(`生态鱼塘：任务 #${task.id} 结果回传失败：${errorText(error)}`)
@@ -1210,7 +1211,10 @@ export function apply(ctx) {
    * slot. Tasks reuse these windows instead of creating new ones on demand.
    */
   function ensurePondWindows(cfg = settingsFor(null), options = {}) {
-    if (cfg.stockFish === false && options.force !== true) return Promise.resolve(0)
+    if (cfg.stockFish === false && options.force !== true) {
+      archiveIdleFishWorkers()
+      return Promise.resolve(0)
+    }
     if (pondWindowsJob) return pondWindowsJob
     pondWindowsJob = (async () => {
       if (!alive()) return
@@ -1231,6 +1235,10 @@ export function apply(ctx) {
       let createdCount = 0
       for (let slot = 1; slot <= limit; slot++) {
         if (!alive()) break
+        if (settingsFor(null).stockFish === false) {
+          archiveIdleFishWorkers()
+          break
+        }
         const occupied = usedFishSlots()
         const key = String(slot)
         const existing = workers.get(key)
@@ -1494,6 +1502,31 @@ export function apply(ctx) {
       workers.delete(key)
       if (entry?.sessionId) void archiveSession(entry.sessionId)
     }
+  }
+
+  function archiveIdleFishWorkers() {
+    const reserved = reservedFishSlots()
+    let count = 0
+    for (const [key, entry] of [...workers.entries()]) {
+      const slot = Number(key)
+      const occupied = [...tasks.values()].some(
+        (task) =>
+          isOpenTask(task) &&
+          task.workerKind !== 'shrimp' &&
+          Number(task.worker) === slot,
+      )
+      if (occupied || reserved.has(slot)) continue
+      workers.delete(key)
+      if (entry?.sessionId) {
+        void archiveSession(entry.sessionId)
+        count++
+      }
+    }
+    if (count) {
+      persist()
+      ctx.logger.info(`生态鱼塘：投放鱼苗关闭，已归档 ${count} 个空闲鱼苗窗口。`)
+    }
+    return count
   }
 
   function waitAgentIdle(agent, limitMs = 20_000) {
@@ -2851,7 +2884,10 @@ export function apply(ctx) {
 
   ctx.on('config', () => {
     const cfg = settingsFor(null)
-    if (cfg.stockFish === false) return
+    if (cfg.stockFish === false) {
+      archiveIdleFishWorkers()
+      return
+    }
     void ensurePondWindows(cfg).finally(() => pumpQueue())
   })
 

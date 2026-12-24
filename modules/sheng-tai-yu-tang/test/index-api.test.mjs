@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -255,4 +255,23 @@ test('pond renovation route requires an explicit second confirmation', async () 
     for (const callback of harness.events.get('dispose') || []) callback()
     harness.dispose()
   }
+})
+
+test('custom panel loads and posts through the injected call helper', () => {
+  const source = readFileSync(new URL('../client/panel.js', import.meta.url), 'utf8')
+  assert.match(source, /\bcall\('\/renovate'/u)
+  assert.doesNotMatch(source, /props\.call/u)
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: (value) => [value, () => {}],
+  }
+  const Panel = new Function('React', 'h', 'ui', 'call', source)(
+    React,
+    () => ({}),
+    { Btn: () => null },
+    () => ({}),
+  )
+  assert.equal(typeof Panel, 'function')
+  const tree = Panel({ running: true, settings: { stockFish: true }, toast() {}, reload() {} })
+  assert.ok(tree && typeof tree === 'object')
 })

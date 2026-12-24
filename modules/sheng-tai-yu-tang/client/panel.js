@@ -19,7 +19,7 @@ function Panel(props) {
     }
     setBusy(true)
     setStatus('正在清理鱼塘会话窗口并投放新鱼苗…')
-    Promise.resolve(props.call('/renovate', { confirm: true }))
+    Promise.resolve(call('/renovate', { confirm: true }))
       .then((result) => {
         const ok = Boolean(result && result.ok)
         const message = (result && result.message) || (ok ? '鱼塘装修完成。' : '鱼塘装修失败。')
