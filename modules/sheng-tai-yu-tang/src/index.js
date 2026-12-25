@@ -34,6 +34,7 @@ import {
   makeAdultFishName,
   normalizeSettings,
   parseTaskId,
+  pickRandomFishSlot,
   pluginAccess,
   queuedReply,
   replyDescribesTask,
@@ -56,7 +57,7 @@ import {
 } from './core.js'
 
 export const name = '生态鱼塘'
-export const version = '1.2.3'
+export const version = '1.2.4'
 export const description = '生态鱼塘：主聊天负责唠嗑，鱼塘负责干活。'
 export const toolNames = ['dry_task']
 export const toolSummary =
@@ -117,7 +118,8 @@ export const usage = `鱼塘开张，聊天照旧。
 
 - **建议给 1～2 条鱼苗开启完全权限**：鱼苗会在本机下载、安装、读写文件、跑命令；在 DSH 里给常用的 1～2 条鱼苗窗口开启「完全访问 / 完全权限」（danger-full-access）并允许自动批准，干活才不容易被审批卡住。不需要每条都开，按信任程度来。
 - 主聊天继续陪你唠。遇到费时、费脑、又不该耽误正事的活儿，大模型会顺手丢进后台鱼塘，让一条鱼苗慢慢忙；普通闲聊不会去惊动鱼苗。
-- 鱼塘按「鱼塘繁荣度」养着一排 #1鱼苗、#2鱼苗……，常驻在 DSH 的「鱼塘」工作区。新装默认开启「投放鱼苗」：窗口多了自动归档到繁荣度对应的数量，少了自动补建；关闭后会归档空闲窗口、不再常驻投放，派活时仍按需打开窗口，任务结束后空闲窗口也会归档。有活就找空着的鱼苗，鱼塘满了先排队；暂停的鱼苗还占着坑，想腾位置就暂停或收工。
+- 鱼塘按「鱼塘繁荣度」养着一排 #1鱼苗、#2鱼苗……，常驻在 DSH 的「鱼塘」工作区。新装默认开启「投放鱼苗」：窗口多了自动归档到繁荣度对应的数量，少了自动补建；关闭后会归档空闲窗口、不再常驻投放，派活时仍按需打开窗口，任务结束后空闲窗口也会归档。待命鱼苗窗口会先收到一条“待命”消息，刷新 DSH 侧栏后能看到对应数量的鱼苗窗口。有活就找空着的鱼苗，鱼塘满了先排队；暂停的鱼苗还占着坑，想腾位置就暂停或收工。
+- 派活会从空闲鱼苗里随机挑一条，不固定塞给前几条；用户点名某条鱼时除外。这样每条鱼都有机会接活长大，鱼苗的成长次数和名字不会因为换窗口丢失。
 - **群聊**：机器人像群友一样聊天、派活前先自然回一句（“我去看看”），群里绝不提鱼苗、鱼塘、小虾米、后台任务、子会话、排队或编号；满员或要等时只说“这个有点慢，回头告诉你”；结果回来后由当前人格自然转述。群聊派活强度可选 auto（默认）、always、off。
 - 鱼塘满了会先跟你商量：是让当前聊天的鱼苗加塞，往塘里再添一条鱼苗，还是实在等不及，临时请小虾米顶一下。添鱼苗和小虾米都得主人点头；小虾米每次出马都要重新问过。
 - 开局和收工都像聊天：告诉你活交给了几号鱼苗、在忙什么；结果回来，再由当前人格自然地说。不把任务书、验收标准或工具 JSON 甩你脸上。
@@ -196,7 +198,7 @@ const settingsSchema = Schema.object({
   reuseSession: Schema.boolean()
     .default(DEFAULT_SETTINGS.reuseSession)
     .title('沿用鱼苗窗口')
-    .description('同一个聊天、同一个发起人优先沿用空闲的鱼苗窗口；关闭后每个任务都新开窗口，并把该鱼苗之前的窗口归档，不保留上下文。'),
+    .description('新任务总是从空闲鱼苗里随机挑一条，不会固定塞给前几条。开启时，随机选中的鱼苗如果之前服务过同一个聊天/发起人，就沿用它的窗口上下文；否则会归档旧窗口并为这次任务新开窗口。关闭后每个任务都新开窗口。鱼苗的成长次数和名字会保留。'),
   wakeMain: Schema.boolean()
     .default(DEFAULT_SETTINGS.wakeMain)
     .title('结果先回主会话')
@@ -1210,6 +1212,57 @@ export function apply(ctx) {
    * Keep the fishpond workspace populated with one fixed window per fish-fry
    * slot. Tasks reuse these windows instead of creating new ones on demand.
    */
+  // A freshly created Session is "blank" until its first turn, and DSH's
+  // sidebar hides blank Sessions except the currently open one. Send a tiny
+  // standby turn so every stocked fish window stays visible in the pond
+  // workspace, then restore its fish title (the first turn may rename it).
+  const FISH_STANDBY_TEXT = '待命：现在没有任务。只回复“待命”两个字，不要调用任何工具，也不要做别的事。'
+
+  async function standbyFishWindow(sessionId, slot, controller, title = '') {
+    let agent = null
+    try {
+      const found = await controller.resolveAgent(sessionId)
+      if (found && !found.error && found.agent) agent = found.agent
+    } catch {
+      agent = null
+    }
+    if (agent && typeof agent.followup === 'function') {
+      try {
+        let hasTurn = false
+        try {
+          const events = await agent.session?.readEvents?.()
+          hasTurn = Array.isArray(events) && events.some((event) => event?.type === 'turn/start')
+        } catch {
+          hasTurn = false
+        }
+        if (!hasTurn) {
+          if (agent.status !== 'idle') {
+            try {
+              agent.cancel?.({ kind: 'user' })
+            } catch {
+              // The window may already be winding down.
+            }
+            await waitAgentIdle(agent, 8_000)
+          }
+          agent.followup({
+            id: randomUUID(),
+            role: 'user',
+            content: [{ type: 'text', text: FISH_STANDBY_TEXT }],
+            source: { kind: 'aurabot', speaker: { role: 'none' } },
+          })
+          await agent.whenIdle?.()
+        }
+      } catch (error) {
+        ctx.logger.debug?.(`生态鱼塘：鱼苗待命消息发送失败：${errorText(error)}`)
+      }
+    }
+    try {
+      await controller.rename({ sessionId, title: title || fishLabel(slot) })
+    } catch (error) {
+      ctx.logger.debug?.(`生态鱼塘：鱼苗窗口命名失败：${errorText(error)}`)
+    }
+  }
+
   function ensurePondWindows(cfg = settingsFor(null), options = {}) {
     if (cfg.stockFish === false && options.force !== true) {
       archiveIdleFishWorkers()
@@ -1247,7 +1300,19 @@ export function apply(ctx) {
           const stillArchived = archived.has(existing.sessionId)
           const matchesConfig =
             existing.workdir === canonical && existing.preset === cfg.preset
-          if (matchesConfig && liveInPond && !stillArchived) continue
+          if (matchesConfig && liveInPond && !stillArchived) {
+            if (!existing.warmed && !occupied.has(slot)) {
+              await standbyFishWindow(
+                existing.sessionId,
+                slot,
+                controller,
+                existing.adult || fishLabel(slot),
+              )
+              existing.warmed = true
+              persist()
+            }
+            continue
+          }
           if (occupied.has(slot)) continue
           await archiveSession(existing.sessionId)
           workers.delete(key)
@@ -1255,14 +1320,7 @@ export function apply(ctx) {
         if (occupied.has(slot)) continue
         try {
           const created = await createWorkerWindow(null, cfg, canonical)
-          try {
-            await controller.rename({
-              sessionId: created.sessionId,
-              title: fishLabel(slot),
-            })
-          } catch (error) {
-            ctx.logger.debug?.(`生态鱼塘：鱼苗窗口命名失败：${errorText(error)}`)
-          }
+          await standbyFishWindow(created.sessionId, slot, controller)
           workers.set(key, {
             slot,
             sessionId: created.sessionId,
@@ -1273,6 +1331,7 @@ export function apply(ctx) {
             user: '',
             tasks: 0,
             adult: '',
+            warmed: true,
             updatedAt: Date.now(),
           })
           createdCount++
@@ -1452,17 +1511,7 @@ export function apply(ctx) {
   function chooseFishSlot(task, cfg, options = {}) {
     const free = freeFishSlots(cfg, task.id, options)
     if (!free.length) return 0
-    if (cfg.reuseSession) {
-      for (const slot of free) {
-        const entry = workers.get(String(slot))
-        if (entry && entry.room === task.room && entry.user === task.user) return slot
-      }
-      for (const slot of free) {
-        const entry = workers.get(String(slot))
-        if (entry && !entry.room && !entry.user) return slot
-      }
-    }
-    return free[0]
+    return pickRandomFishSlot(free)
   }
 
   function assignFishSlot(task, cfg) {
@@ -1586,6 +1635,8 @@ export function apply(ctx) {
     const canonical = realpathSync.native(workdir)
     const key = String(slot)
     const existing = workers.get(key)
+    const carriedTasks = Math.max(0, Number(existing?.tasks) || 0)
+    const carriedAdult = String(existing?.adult || '')
     const sameTaskContinuation = Boolean(task.sessionId) && existing?.sessionId === task.sessionId
     const idleUnassigned =
       Boolean(existing) &&
@@ -1648,8 +1699,9 @@ export function apply(ctx) {
       workdir: canonical,
       room: task.room,
       user: task.user,
-      tasks: 0,
-      adult: '',
+      tasks: carriedTasks,
+      adult: carriedAdult,
+      warmed: true,
       updatedAt: Date.now(),
     })
     return created

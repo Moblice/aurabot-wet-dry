@@ -298,6 +298,13 @@ export function fishLabel(slot) {
   return slot ? `#${Number(slot)}鱼苗` : ''
 }
 
+export function pickRandomFishSlot(slots, random = Math.random) {
+  if (!Array.isArray(slots) || !slots.length) return 0
+  const roll = Number(random())
+  const normalized = Number.isFinite(roll) ? Math.min(0.999999999, Math.max(0, roll)) : 0
+  return slots[Math.floor(normalized * slots.length)]
+}
+
 export function taskWorkerLabel(task) {
   if (!task) return ''
   if (task.workerKind === 'shrimp') return '小虾米'

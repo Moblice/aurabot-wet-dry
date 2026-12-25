@@ -25,6 +25,7 @@ import {
   makeAdultFishName,
   normalizeSettings,
   parseTaskId,
+  pickRandomFishSlot,
   pluginAccess,
   queuedReply,
   resolveFishReference,
@@ -547,6 +548,15 @@ test('fish references resolve by slot, base name and grown name', () => {
   const missing = resolveFishReference(fishes, '#9鱼苗')
   assert.equal(missing.fish, null)
   assert.match(missing.error, /找不到/u)
+})
+
+test('fish dispatch picks a random free slot instead of always the first', () => {
+  const slots = [1, 2, 3, 4]
+  assert.equal(pickRandomFishSlot(slots, () => 0), 1)
+  assert.equal(pickRandomFishSlot(slots, () => 0.25), 2)
+  assert.equal(pickRandomFishSlot(slots, () => 0.5), 3)
+  assert.equal(pickRandomFishSlot(slots, () => 0.999), 4)
+  assert.equal(pickRandomFishSlot([], () => 0.5), 0)
 })
 
 test('fish roster shows growth progress, adult names and the runaway rule', () => {

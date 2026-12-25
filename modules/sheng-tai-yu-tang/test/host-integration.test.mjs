@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { apply } from '../src/index.js'
+
+const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function makeHarness() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'eco-host-test-'))
+  const workdir = join(dataDir, 'pond')
+  const dshHome = join(dataDir, 'dsh')
+  mkdirSync(workdir, { recursive: true })
+  mkdirSync(join(dshHome, 'sessions', '--pond--'), { recursive: true })
+  for (const id of ['session-a', 'session-b']) {
+    const dir = join(dshHome, 'sessions', '--pond--', id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'session.v4.jsonl.zstd'), 'keep')
+  }
+  const settings = {
+    ownerOnly: true,
+    whitelistEnabled: false,
+    whitelist: [],
+    blacklistEnabled: false,
+    blacklist: [],
+    maxRunning: 1,
+    maxPerChat: 1,
+    growAfterTasks: 20,
+    timeoutMinutes: 30,
+    workdir,
+    preset: 'aurabot-subagent',
+    reuseSession: true,
+    wakeMain: true,
+    groupDispatch: 'auto',
+    stockFish: true,
+  }
+  let wsSeq = 1
+  let sessionSeq = 0
+  const workspaces = [
+    {
+      id: 'ws-1',
+      path: workdir,
+      title: '鱼塘',
+      sessionIds: ['session-a', 'session-b'],
+      async setTitle(title) {
+        this.title = title
+      },
+    },
+  ]
+  const archiveCalls = []
+  const followups = []
+  const renameCalls = []
+  const registry = {
+    archivedSessionIds: [],
+    list: () => workspaces,
+    async create(path, title) {
+      const workspace = {
+        id: 'ws-' + ++wsSeq,
+        path,
+        title: title || '鱼塘',
+        sessionIds: [],
+        async setTitle(next) {
+          this.title = next
+        },
+      }
+      workspaces.push(workspace)
+      return workspace
+    },
+    async delete(id) {
+      const index = workspaces.findIndex((item) => item.id === id)
+      if (index < 0) return false
+      workspaces.splice(index, 1)
+      return true
+    },
+    async archiveSession(id) {
+      archiveCalls.push(id)
+    },
+  }
+  const controller = {
+    async list() {
+      return { items: [] }
+    },
+    async create({ workspaceId }) {
+      const id = 'session-new-' + ++sessionSeq
+      const workspace = workspaces.find((item) => item.id === workspaceId)
+      if (workspace) workspace.sessionIds.push(id)
+      return { sessionId: id }
+    },
+    async resolveAgent(id) {
+      return {
+        agent: {
+          id,
+          status: 'idle',
+          session: { seq: 0, readEvents: async () => [] },
+          cancel() {
+            return Promise.resolve()
+          },
+          followup(message) {
+            followups.push(String(message?.content?.[0]?.text || ''))
+          },
+          async whenIdle() {},
+        },
+      }
+    },
+    async rename(request) {
+      renameCalls.push(request)
+    },
+  }
+  const events = new Map()
+  const routes = new Map()
+  const chain = {
+    alias() { return chain },
+    description() { return chain },
+    usage() { return chain },
+    authority() { return chain },
+    action() { return chain },
+  }
+  const ctx = {
+    baseDir: dataDir,
+    config: settings,
+    configForBot: () => settings,
+    scope: { isActive: true },
+    dataDir: (name) => join(dataDir, name),
+    logger: { info() {}, warn() {}, debug() {}, error() {} },
+    harness: { get: (name) => (name === 'workspaceRegistry' ? registry : name === 'sessionController' ? controller : null) },
+    chat: { available: false },
+    bots: { get: () => null },
+    setTimeout,
+    clearTimeout,
+    updateConfig() {},
+    on(name, callback) {
+      if (!events.has(name)) events.set(name, [])
+      events.get(name).push(callback)
+    },
+    prompt: {
+      section() { return () => {} },
+      context() { return () => {} },
+      turn() { return () => {} },
+      append() { return () => {} },
+    },
+    command() { return chain },
+    tool() {},
+    server: {
+      post(path, handler) {
+        routes.set(path, handler)
+        return () => {}
+      },
+      async body(req) { return req?.body || {} },
+    },
+  }
+  return {
+    ctx,
+    settings,
+    dataDir,
+    dshHome,
+    workdir,
+    workspaces,
+    archiveCalls,
+    followups,
+    renameCalls,
+    routes,
+    events,
+    dispose() {
+      for (const callback of events.get('dispose') || []) callback()
+      rmSync(dataDir, { recursive: true, force: true })
+    },
+  }
+}
+
+test('new fish windows get a standby turn so DSH can list them', async () => {
+  const harness = makeHarness()
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = harness.dshHome
+  try {
+    apply(harness.ctx)
+    await wait(60)
+    assert.ok(harness.followups.some((text) => /待命/u.test(text)))
+    assert.ok(harness.renameCalls.some((request) => request.sessionId === 'session-new-1' && request.title === '#1鱼苗'))
+    const state = JSON.parse(readFileSync(join(harness.ctx.dataDir('state.json')), 'utf8'))
+    assert.equal(state.workers['1'].warmed, true)
+  } finally {
+    harness.dispose()
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  }
+})
+
+test('stock switch archives/recreates idle windows and renovation removes session storage', async () => {
+  const harness = makeHarness()
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = harness.dshHome
+  try {
+    apply(harness.ctx)
+    await wait(60)
+    const initial = JSON.parse(readFileSync(join(harness.ctx.dataDir('state.json')), 'utf8'))
+    assert.equal(Object.keys(initial.workers).length, 1)
+
+    harness.settings.stockFish = false
+    for (const callback of harness.events.get('config') || []) callback()
+    await wait(30)
+    const off = JSON.parse(readFileSync(join(harness.ctx.dataDir('state.json')), 'utf8'))
+    assert.equal(Object.keys(off.workers).length, 0)
+    assert.ok(harness.archiveCalls.length >= 1)
+
+    harness.settings.stockFish = true
+    for (const callback of harness.events.get('config') || []) callback()
+    await wait(60)
+    const on = JSON.parse(readFileSync(join(harness.ctx.dataDir('state.json')), 'utf8'))
+    assert.equal(Object.keys(on.workers).length, 1)
+
+    const route = harness.routes.get('/renovate')
+    const rejected = await route({ body: {} })
+    assert.equal(rejected.ok, false)
+    const result = await route({ body: { confirm: true } })
+    assert.equal(result.ok, true)
+    assert.equal(result.deleted, 2)
+    assert.equal(result.created, 1)
+    assert.equal(existsSync(join(harness.dshHome, 'sessions', '--pond--', 'session-a')), false)
+    assert.equal(existsSync(join(harness.dshHome, 'sessions', '--pond--', 'session-b')), false)
+    assert.equal(harness.workspaces.length, 1)
+    assert.equal(harness.workspaces[0].title, '鱼塘')
+  } finally {
+    harness.dispose()
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  }
+})
