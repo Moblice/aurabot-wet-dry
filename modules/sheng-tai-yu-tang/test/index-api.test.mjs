@@ -57,7 +57,8 @@ function mockContext() {
     workdir: '',
     preset: 'aurabot-subagent',
     reuseSession: true,
-    wakeMain: true,
+    humanizePrivate: true,
+    humanizeGroup: true,
     groupDispatch: 'auto',
     stockFish: true,
   }

@@ -31,7 +31,8 @@ function makeHarness() {
     workdir,
     preset: 'aurabot-subagent',
     reuseSession: true,
-    wakeMain: true,
+    humanizePrivate: true,
+    humanizeGroup: true,
     groupDispatch: 'auto',
     stockFish: true,
   }
@@ -118,6 +119,7 @@ function makeHarness() {
     authority() { return chain },
     action() { return chain },
   }
+  const timers = new Set()
   const ctx = {
     baseDir: dataDir,
     config: settings,
@@ -128,8 +130,21 @@ function makeHarness() {
     harness: { get: (name) => (name === 'workspaceRegistry' ? registry : name === 'sessionController' ? controller : null) },
     chat: { available: false },
     bots: { get: () => null },
-    setTimeout,
-    clearTimeout,
+    setTimeout(fn, ms) {
+      const timer = setTimeout(() => {
+        timers.delete(timer)
+        fn()
+      }, ms)
+      timers.add(timer)
+      return () => {
+        clearTimeout(timer)
+        timers.delete(timer)
+      }
+    },
+    clearTimeout(timer) {
+      if (typeof timer === 'function') timer()
+      else clearTimeout(timer)
+    },
     updateConfig() {},
     on(name, callback) {
       if (!events.has(name)) events.set(name, [])
@@ -169,6 +184,8 @@ function makeHarness() {
     tool: () => ({ factory: toolFactory, names: toolNames }),
     dispose() {
       for (const callback of events.get('dispose') || []) callback()
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
       rmSync(dataDir, { recursive: true, force: true })
     },
   }
@@ -286,6 +303,105 @@ test('group start reply keeps the model line and never appends the task brief', 
     const placeholder = empty.elements.map((el) => el.attrs?.content || '').join('')
     assert.doesNotMatch(placeholder, /微博|另一个链接/u)
     assert.match(placeholder, /我先看看/u)
+  } finally {
+    harness.dispose()
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  }
+})
+
+test('group and private result replies follow the humanize switches', async () => {
+  const harness = makeHarness()
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = harness.dshHome
+  try {
+    apply(harness.ctx)
+    await wait(60)
+    const sent = []
+    const systemPrompts = []
+    const chatTurns = []
+    harness.ctx.chat.available = true
+    harness.ctx.chat.sendSegments = async (room, elements) => {
+      sent.push(elements.map((el) => el.attrs?.content || '').join(''))
+      return true
+    }
+    harness.ctx.chat.runSystemTurn = async (name, title, prompt, opts) => {
+      systemPrompts.push({ name, title, prompt, opts })
+      return '查完了，就是那么回事'
+    }
+    harness.ctx.chat.runTurnInChat = async (room, prompt) => {
+      chatTurns.push({ room, prompt })
+      return { ok: true }
+    }
+
+    const groupTarget = { platform: 'qq', botId: 'bot-1', type: 'group', id: '792670466' }
+    const groupWhere = {
+      target: groupTarget,
+      sessionId: 'session-g',
+      session: {
+        platformTurn: true,
+        userId: '10001',
+        userName: 'Owner',
+        authority: 5,
+        messageId: 'm-g1',
+      },
+      sourceMessage: () => ({ userId: '10001', authority: 5, text: '查一下' }),
+      actors: () => ['10001'],
+    }
+    const groupTools = harness.tool().factory(groupWhere)
+    const started = await groupTools[0].execute({
+      action: 'start',
+      task: '查证这张截图',
+      brief: '查证这张截图',
+    })
+    assert.equal(started.ok, true)
+    for (let i = 0; i < 40 && !sent.length; i++) await wait(25)
+    assert.equal(systemPrompts.length, 1)
+    assert.equal(systemPrompts[0].opts.roomTarget.id, '792670466')
+    assert.equal(sent[0], '查完了，就是那么回事')
+
+    // 关掉群聊拟人：直接发原始结果
+    harness.settings.humanizeGroup = false
+    harness.settings.maxPerChat = 2
+    const second = await groupTools[0].execute({
+      action: 'start',
+      task: '再查一次',
+      brief: '再查一次',
+    })
+    assert.equal(second.ok, true)
+    for (let i = 0; i < 40 && sent.length < 2; i++) await wait(25)
+    assert.equal(systemPrompts.length, 1)
+    assert.match(sent[1], /再查一次/u)
+    assert.doesNotMatch(sent[1], /查完了，就是那么回事/u)
+
+    // 私聊：开关决定是唤醒主会话还是直接发结果
+    const privateTarget = { platform: 'qq', botId: 'bot-1', type: 'private', id: '10001' }
+    const privateWhere = {
+      target: privateTarget,
+      sessionId: 'session-p',
+      session: {
+        platformTurn: true,
+        userId: '10001',
+        userName: 'Owner',
+        authority: 5,
+        messageId: 'm-p1',
+      },
+      sourceMessage: () => ({ userId: '10001', authority: 5, text: '查一下' }),
+      actors: () => ['10001'],
+    }
+    const privateTools = harness.tool().factory(privateWhere)
+    harness.settings.maxPerChat = 5
+    const p1 = await privateTools[0].execute({ action: 'start', task: '私聊任务一', brief: '私聊任务一' })
+    assert.equal(p1.ok, true)
+    for (let i = 0; i < 40 && !chatTurns.length; i++) await wait(25)
+    assert.equal(chatTurns.length, 1)
+
+    harness.settings.humanizePrivate = false
+    const p2 = await privateTools[0].execute({ action: 'start', task: '私聊任务二', brief: '私聊任务二' })
+    assert.equal(p2.ok, true)
+    for (let i = 0; i < 40 && sent.length < 3; i++) await wait(25)
+    assert.equal(chatTurns.length, 1)
+    assert.match(sent[2], /私聊任务二/u)
   } finally {
     harness.dispose()
     if (previousHome === undefined) delete process.env.DSH_HOME

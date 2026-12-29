@@ -257,7 +257,8 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
     timeoutMinutes: 10,
     growAfterTasks: 99999,
     reuseSession: false,
-    wakeMain: 0,
+    humanizePrivate: 0,
+    humanizeGroup: false,
     ownerOnly: false,
   })
   assert.equal(cfg.whitelistEnabled, true)
@@ -269,7 +270,8 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
   assert.equal(cfg.growAfterTasks, 10000)
   assert.equal(cfg.timeoutMinutes, 10)
   assert.equal(cfg.reuseSession, false)
-  assert.equal(cfg.wakeMain, true)
+  assert.equal(cfg.humanizePrivate, true)
+  assert.equal(cfg.humanizeGroup, false)
   assert.equal(cfg.ownerOnly, false)
   assert.equal(cfg.preset, 'aurabot-subagent')
   assert.equal(cfg.groupDispatch, 'auto')
@@ -283,6 +285,11 @@ test('settings normalize switches, QQ lists and numeric bounds', () => {
   assert.equal(normalizeSettings({ groupDispatch: 'bogus' }).groupDispatch, 'auto')
   assert.equal(normalizeSettings({ stockFish: false }).stockFish, false)
   assert.equal(normalizeSettings({}).stockFish, true)
+  assert.equal(normalizeSettings({}).humanizePrivate, true)
+  assert.equal(normalizeSettings({}).humanizeGroup, true)
+  assert.equal(normalizeSettings({ wakeMain: false }).humanizePrivate, false)
+  assert.equal(normalizeSettings({ humanizePrivate: false }).humanizePrivate, false)
+  assert.equal(normalizeSettings({ humanizeGroup: false }).humanizeGroup, false)
 })
 
 test('task ids accept an optional # prefix and reject other text', () => {

@@ -32,7 +32,8 @@ export const DEFAULT_SETTINGS = {
   workdir: '',
   preset: 'aurabot-subagent',
   reuseSession: true,
-  wakeMain: true,
+  humanizePrivate: true,
+  humanizeGroup: true,
   groupDispatch: 'auto',
   stockFish: true,
 }
@@ -94,7 +95,11 @@ export function normalizeSettings(raw) {
         ? value.preset.trim()
         : DEFAULT_SETTINGS.preset,
     reuseSession: value.reuseSession !== false,
-    wakeMain: value.wakeMain !== false,
+    humanizePrivate:
+      value.humanizePrivate !== undefined
+        ? value.humanizePrivate !== false
+        : value.wakeMain !== false,
+    humanizeGroup: value.humanizeGroup !== false,
     stockFish: value.stockFish !== false,
     groupDispatch: ['auto', 'always', 'off'].includes(value.groupDispatch)
       ? value.groupDispatch
