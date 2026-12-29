@@ -57,7 +57,7 @@ import {
 } from './core.js'
 
 export const name = '生态鱼塘'
-export const version = '1.2.4'
+export const version = '1.2.5'
 export const description = '生态鱼塘：主聊天负责唠嗑，鱼塘负责干活。'
 export const toolNames = ['dry_task']
 export const toolSummary =
@@ -552,15 +552,12 @@ export function apply(ctx) {
         ) {
           appended += '\n之前那件先不做了。'
         }
-        const groupCoversTask = replyDescribesTask(said + appended, { instruction: brief })
         if (item.mode === 'queued') {
           if (!replyShowsDelayed(said + appended)) appended += '\n这个有点慢，回头告诉你。'
           continue
         }
-        if (!groupCoversTask) {
-          const lead = (said + appended).trim() ? '' : '我先看看：'
-          appended += `\n${lead}${brief}${end}`
-        }
+        // 群聊里不补任务 brief：那是给私聊看的说明，群里只保留模型自己那句人话。
+        if (!(said + appended).trim()) appended += '\n我先看看，回头告诉你。'
         continue
       }
       if (item.replaced?.length) {

@@ -109,6 +109,8 @@ function makeHarness() {
   }
   const events = new Map()
   const routes = new Map()
+  let toolFactory
+  let toolNames
   const chain = {
     alias() { return chain },
     description() { return chain },
@@ -140,7 +142,10 @@ function makeHarness() {
       append() { return () => {} },
     },
     command() { return chain },
-    tool() {},
+    tool(factory, names) {
+      toolFactory = factory
+      toolNames = names
+    },
     server: {
       post(path, handler) {
         routes.set(path, handler)
@@ -161,6 +166,7 @@ function makeHarness() {
     renameCalls,
     routes,
     events,
+    tool: () => ({ factory: toolFactory, names: toolNames }),
     dispose() {
       for (const callback of events.get('dispose') || []) callback()
       rmSync(dataDir, { recursive: true, force: true })
@@ -220,6 +226,66 @@ test('stock switch archives/recreates idle windows and renovation removes sessio
     assert.equal(existsSync(join(harness.dshHome, 'sessions', '--pond--', 'session-b')), false)
     assert.equal(harness.workspaces.length, 1)
     assert.equal(harness.workspaces[0].title, '鱼塘')
+  } finally {
+    harness.dispose()
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+  }
+})
+
+test('group start reply keeps the model line and never appends the task brief', async () => {
+  const harness = makeHarness()
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = harness.dshHome
+  try {
+    apply(harness.ctx)
+    await wait(60)
+    const groupTarget = { platform: 'qq', botId: 'bot-1', type: 'group', id: '792670466' }
+    const where = {
+      target: groupTarget,
+      sessionId: 'session-g',
+      session: {
+        platformTurn: true,
+        userId: '10001',
+        userName: 'Owner',
+        authority: 5,
+        messageId: 'm-g1',
+      },
+      sourceMessage: (id) =>
+        id === 'm-g1' ? { userId: '10001', authority: 5, text: '查证这张截图' } : undefined,
+      actors: () => ['10001'],
+    }
+    const tools = harness.tool().factory(where)
+    assert.equal(tools.length, 1)
+    const started = await tools[0].execute({
+      action: 'start',
+      task: '查证这张微博截图内容是否属实，搜一下来源和事实',
+      brief: '查证主人发的那张微博截图内容是否属实，搜一下来源和事实。',
+    })
+    assert.equal(started.ok, true)
+
+    const event = {
+      target: groupTarget,
+      elements: [{ type: 'text', attrs: { content: '翻着呢，别催' } }],
+    }
+    for (const callback of harness.events.get('before-send') || []) callback(event)
+    const sent = event.elements.map((el) => el.attrs?.content || '').join('')
+    assert.equal(sent, '翻着呢，别催')
+
+    // 空回复时才补一句不涉任务内容的占位
+    harness.settings.maxRunning = 2
+    harness.settings.maxPerChat = 2
+    const second = await tools[0].execute({
+      action: 'start',
+      task: '查一下另一个链接',
+      brief: '查一下另一个链接',
+    })
+    assert.equal(second.ok, true)
+    const empty = { target: groupTarget, elements: [] }
+    for (const callback of harness.events.get('before-send') || []) callback(empty)
+    const placeholder = empty.elements.map((el) => el.attrs?.content || '').join('')
+    assert.doesNotMatch(placeholder, /微博|另一个链接/u)
+    assert.match(placeholder, /我先看看/u)
   } finally {
     harness.dispose()
     if (previousHome === undefined) delete process.env.DSH_HOME
