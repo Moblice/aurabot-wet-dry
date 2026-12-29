@@ -64,6 +64,7 @@ function mockContext() {
   }
   const prompts = { section: new Map(), context: new Map(), turn: new Map(), appended: [] }
   const routes = new Map()
+  const rules = []
   const harnessReads = []
   const events = new Map()
   let toolFactory
@@ -141,6 +142,10 @@ function mockContext() {
         return req?.body || {}
       },
     },
+    rule(entry) {
+      rules.push(entry)
+      return () => {}
+    },
   }
   return {
     ctx,
@@ -148,6 +153,7 @@ function mockContext() {
     settings,
     prompts,
     routes,
+    rules,
     harnessReads,
     events,
     tool: () => ({ factory: toolFactory, names: toolNames }),
@@ -175,6 +181,8 @@ test('plugin publishes through ctx.prompt and keeps ctx.tool per turn', async ()
     const owner = ownerWhere()
     const ownerTools = factory(owner)
     assert.equal(ownerTools.length, 1)
+    assert.doesNotMatch(ownerTools[0].description, /继续做会耽误聊天时/u)
+    assert.match(ownerTools[0].description, /bash \/ read \/ write \/ edit/u)
     const ownerReply = await ownerTools[0].execute({ action: 'status' })
     assert.equal(ownerReply.ok, true)
 
@@ -210,18 +218,28 @@ test('plugin publishes through ctx.prompt and keeps ctx.tool per turn', async ()
     assert.match(rules(ordinary), /生态鱼塘/u)
     assert.equal(board(ordinary), '')
     assert.equal(typeof board(ownerWhere()), 'string')
-    assert.match(priority(ownerWhere()), /优先规则/u)
-    assert.match(priority(ownerWhere()), /不要自己直接下载/u)
+    assert.match(priority(ownerWhere()), /生态鱼塘/u)
+    assert.match(priority(ownerWhere()), /主会话硬规则/u)
+    assert.match(priority(ownerWhere()), /bash \/ read \/ write \/ edit/u)
+    assert.match(priority(ownerWhere()), /下载安装/u)
     assert.equal(priority(ordinary), '')
     assert.match(priority(ownerWhere()), /看链接/u)
+    assert.ok(
+      harness.rules.some(
+        (entry) => typeof entry === 'function' && /主会话硬规则/u.test(entry('private', {})),
+      ),
+    )
+    assert.ok(harness.rules.every((entry) => typeof entry !== 'function' || entry('autotelic', {}) === ''))
 
     // Group chats get their own rules and never see private fish naming.
     const group = groupWhere()
     assert.match(rules(group), /群聊接话规则/u)
     assert.match(rules(group), /绝对不能出现/u)
+    assert.doesNotMatch(rules(group), /1～3 句/u)
     assert.match(priority(group), /群聊规则/u)
     assert.match(priority(group), /我先看看|我去看看/u)
     assert.match(priority(group), /这个有点慢，回头告诉你/u)
+    assert.doesNotMatch(priority(group), /1～3 句/u)
     assert.match(board(group), /群聊内部/u)
 
     harness.settings.groupDispatch = 'off'

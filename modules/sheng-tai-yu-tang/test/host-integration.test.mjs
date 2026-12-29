@@ -110,6 +110,7 @@ function makeHarness() {
   }
   const events = new Map()
   const routes = new Map()
+  const rules = []
   let toolFactory
   let toolNames
   const chain = {
@@ -168,6 +169,10 @@ function makeHarness() {
       },
       async body(req) { return req?.body || {} },
     },
+    rule(entry) {
+      rules.push(entry)
+      return () => {}
+    },
   }
   return {
     ctx,
@@ -180,6 +185,7 @@ function makeHarness() {
     followups,
     renameCalls,
     routes,
+    rules,
     events,
     tool: () => ({ factory: toolFactory, names: toolNames }),
     dispose() {
@@ -357,6 +363,13 @@ test('group and private result replies follow the humanize switches', async () =
     assert.equal(started.ok, true)
     for (let i = 0; i < 40 && !sent.length; i++) await wait(25)
     assert.equal(systemPrompts.length, 1)
+    assert.doesNotMatch(systemPrompts[0].prompt, /1～3 句/u)
+    assert.match(systemPrompts[0].prompt, /话题不在这个任务上/u)
+    assert.ok(
+      harness.rules.some(
+        (entry) => typeof entry === 'function' && /主会话硬规则/u.test(entry('private', {})),
+      ),
+    )
     assert.equal(systemPrompts[0].opts.roomTarget.id, '792670466')
     assert.equal(sent[0], '查完了，就是那么回事')
 
